@@ -33,6 +33,8 @@ Trong cấu hình so sánh ban đầu, LoRA có rank `R=8`; MELoRA có `n=2` blo
 | `environments.txt` | Snapshot package từ môi trường Windows CUDA 12.4 đã thử |
 | `tests/` | Kiểm tra adapter, checkpoint, dữ liệu và evaluation |
 | `notebooks/kaggle_t4_probe.ipynb` | Kiểm tra phần cứng và phép toán CUDA trên Kaggle T4 |
+| `scripts/kaggle_t4_pilot.py` | Pilot Kaggle một T4, Python 3.10/cu124, hai method và internal-dev |
+| `scripts/kaggle_pilot_launcher.py` | Điều phối pilot với khóa OS và trạng thái bền vững; không tự gửi lại submit bất định |
 | `outputs/` | Manifest, checkpoint và kết quả cục bộ; không đưa vào Git |
 
 ## USAGE — Hướng dẫn chạy
@@ -59,6 +61,8 @@ python -c "import torch; print(torch.__version__, torch.version.cuda, torch.cuda
 ```
 
 Nếu môi trường cấp nhiều GPU, chọn một GPU cho từng run bằng `export CUDA_VISIBLE_DEVICES=0` trước khi chạy các lệnh bên dưới. Chạy pilot trên đúng GPU mục tiêu để đo VRAM và thời gian; giữ cùng GPU, precision và effective batch giữa LoRA và MELoRA khi so sánh.
+
+Pilot Kaggle cần CLI và credential cục bộ đã cấu hình, internet trên Kaggle và quota GPU. Từ Windows, chạy `.tools/MELoRA/python.exe scripts/kaggle_pilot_launcher.py`: lần đầu tạo một kernel private và gửi pilot, các lần sau chỉ kiểm tra hoặc thu output. Trạng thái và khóa nằm trong `.tools/kaggle-benchmark/`. Nếu phase là `SUBMITTING` sau lỗi, không xóa state hay gửi lại: kiểm tra kernel ID trước; nếu vẫn không xác định được, dừng xử lý. `COLLECTED` chỉ có nghĩa là tải output thành công, không khẳng định pilot đạt; cần kiểm tra `pilot/status.json`, logs và checkpoints. Mỗi job vẫn phải chờ cấp GPU riêng. Pilot này chưa được kiểm chứng trên Kaggle.
 
 ### 2. Kiểm tra trước khi training
 
