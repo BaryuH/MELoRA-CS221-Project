@@ -631,7 +631,7 @@ class PeftModel(PushToHubMixin, torch.nn.Module):
         # Adds `peft` library tag
         add_library_to_model_card(output_dir)
 
-        with open(os.path.join(output_dir, "README.md"), "r") as f:
+        with open(os.path.join(output_dir, "README.md"), "r", encoding="utf-8") as f:
             lines = f.readlines()
 
         quantization_config = None
@@ -658,7 +658,7 @@ class PeftModel(PushToHubMixin, torch.nn.Module):
             lines.append(f"{framework_block_heading}\n\n- PEFT {__version__}\n")
 
         # write the lines back to README.md
-        with open(os.path.join(output_dir, "README.md"), "w") as f:
+        with open(os.path.join(output_dir, "README.md"), "w", encoding="utf-8", newline="\n") as f:
             f.writelines(lines)
 
 

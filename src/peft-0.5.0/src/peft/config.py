@@ -68,7 +68,7 @@ class PeftConfigMixin(PushToHubMixin):
             output_dict["auto_mapping"] = auto_mapping_dict
 
         # save it
-        with open(output_path, "w") as writer:
+        with open(output_path, "w", encoding="utf-8", newline="\n") as writer:
             writer.write(json.dumps(output_dict, indent=2, sort_keys=True))
 
     @classmethod

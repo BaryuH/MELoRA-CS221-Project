@@ -42,7 +42,7 @@ def infer_device():
 # Add or edit model card to have `library_name: peft`
 def add_library_to_model_card(output_dir):
     if os.path.exists(os.path.join(output_dir, "README.md")):
-        with open(os.path.join(output_dir, "README.md"), "r") as f:
+        with open(os.path.join(output_dir, "README.md"), "r", encoding="utf-8") as f:
             lines = f.readlines()
         # check if the first line is `---`
         if len(lines) > 0 and lines[0].startswith("---"):
@@ -60,7 +60,7 @@ def add_library_to_model_card(output_dir):
     else:
         lines = ["---\n", "library_name: peft\n", "---\n"]
     # write the lines back to README.md
-    with open(os.path.join(output_dir, "README.md"), "w") as f:
+    with open(os.path.join(output_dir, "README.md"), "w", encoding="utf-8", newline="\n") as f:
         f.writelines(lines)
 
 

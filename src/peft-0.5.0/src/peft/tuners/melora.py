@@ -119,6 +119,22 @@ class MELoraConfig(PeftConfig):
     )
 
     def __post_init__(self):
+        # Project modification: validate MELoRA block ranks, alphas, and dropout early.
+        if not isinstance(self.r, (list, tuple)) or len(self.r) == 0:
+            raise ValueError("MELoraConfig `r` must be a non-empty list of positive mini-ranks")
+        if any(not isinstance(rank, int) or isinstance(rank, bool) or rank <= 0 for rank in self.r):
+            raise ValueError(f"All MELoRA mini-ranks in `r` must be positive integers, got {self.r!r}")
+        if not isinstance(self.lora_alpha, (list, tuple)) or len(self.lora_alpha) != len(self.r):
+            raise ValueError("MELoraConfig `lora_alpha` must be a list with the same length as `r`")
+        if any(
+            not isinstance(alpha, (int, float)) or isinstance(alpha, bool) or not math.isfinite(alpha) or alpha <= 0
+            for alpha in self.lora_alpha
+        ):
+            raise ValueError(f"All MELoRA `lora_alpha` values must be finite positive numbers, got {self.lora_alpha!r}")
+        if not isinstance(self.lora_dropout, (int, float)) or isinstance(self.lora_dropout, bool) or not (0.0 <= self.lora_dropout < 1.0):
+            raise ValueError(f"`lora_dropout` must be in [0.0, 1.0), got {self.lora_dropout!r}")
+        self.r = list(self.r)
+        self.lora_alpha = list(self.lora_alpha)
         self.peft_type = PeftType.MELORA
 
 
@@ -138,25 +154,47 @@ class LoraLayer(BaseTunerLayer):
         self.disable_adapters = False
         self.in_features = in_features
         self.out_features = out_features
+        self.block_in_features = in_features
+        self.block_out_features = out_features
         self.kwargs = kwargs
 
     def update_layer(self, adapter_name, r, lora_alpha, lora_dropout, mode, init_lora_weights):
-        self.r[adapter_name] = r
-        self.lora_alpha[adapter_name] = lora_alpha
+        # Project modification: validate divisibility/ranks and keep base Linear in/out_features intact.
+        if not isinstance(r, (list, tuple)) or len(r) == 0:
+            raise ValueError("MELoRA `r` must be a non-empty sequence of positive integers")
+        if any(not isinstance(rank, int) or isinstance(rank, bool) or rank <= 0 for rank in r):
+            raise ValueError(f"MELoRA mini-ranks must be positive integers, got {r!r}")
+        if not isinstance(lora_alpha, (list, tuple)) or len(lora_alpha) != len(r):
+            raise ValueError("MELoRA `lora_alpha` must be a sequence matching the length of `r`")
+        if any(
+            not isinstance(alpha, (int, float)) or isinstance(alpha, bool) or not math.isfinite(alpha) or alpha <= 0
+            for alpha in lora_alpha
+        ):
+            raise ValueError(f"MELoRA `lora_alpha` values must be finite positive numbers, got {lora_alpha!r}")
+        l_num = len(r)
+        if self.in_features % l_num != 0 or self.out_features % l_num != 0:
+            raise ValueError(
+                f"Layer dimensions ({self.in_features}, {self.out_features}) must be divisible by the number of MELoRA blocks ({l_num})"
+            )
+        self.r[adapter_name] = list(r)
+        self.lora_alpha[adapter_name] = list(lora_alpha)
         self.mode = mode
-        self.l_num = len(r)
-        self.in_features//=self.l_num
-        self.out_features//=self.l_num
-        for i, rank in enumerate(r):
+        self.l_num = l_num
+        self.block_in_features = self.in_features // self.l_num
+        self.block_out_features = self.out_features // self.l_num
+        self.scaling = []
+        self.lora_dropout = nn.ModuleList([])
+        self.lora_A = nn.ModuleList([])
+        self.lora_B = nn.ModuleList([])
+        for i, rank in enumerate(self.r[adapter_name]):
             if lora_dropout > 0.0:
                 self.lora_dropout.append(nn.Dropout(p=lora_dropout))
             else:
                 self.lora_dropout.append(nn.Identity())
-            if rank > 0:
-                self.lora_A.append(nn.Linear(self.in_features, rank, bias=False))
-                self.lora_B.append(nn.Linear(rank, self.out_features, bias=False))
-                self.scaling.append(lora_alpha[i] / rank)
-
+            self.lora_A.append(nn.Linear(self.block_in_features, rank, bias=False))
+            self.lora_B.append(nn.Linear(rank, self.block_out_features, bias=False))
+            self.scaling.append(lora_alpha[i] / rank)
+            if init_lora_weights:
                 nn.init.kaiming_uniform_(self.lora_A[i].weight, a=math.sqrt(5))
                 nn.init.zeros_(self.lora_B[i].weight)
 
@@ -372,6 +410,7 @@ class MELoraModel(BaseTuner):
                 lora_config.r,
                 lora_config.lora_alpha,
                 lora_config.lora_dropout,
+                lora_config.mode,
                 lora_config.init_lora_weights,
             )
         else:
@@ -844,8 +883,8 @@ class Linear(nn.Linear, LoraLayer):
         adapter_name: str,
         in_features: int,
         out_features: int,
-        r: list[int] = [0],
-        lora_alpha: int = 1,
+        r: list[int] = [1],
+        lora_alpha: list[int] = [1],
         lora_dropout: float = 0.0,
         fan_in_fan_out: bool = False,  # Set this to True if the layer to replace stores weight like (fan_in, fan_out)
         is_target_conv_1d_layer: bool = False,
@@ -869,56 +908,60 @@ class Linear(nn.Linear, LoraLayer):
         self.is_target_conv_1d_layer = is_target_conv_1d_layer
 
     def merge(self):
-        if self.active_adapter not in self.lora_A.keys():
+        # Project modification: support block-diagonal merge/unmerge and arbitrary leading dimensions.
+        if self.active_adapter not in self.r or len(self.lora_A) == 0:
             return
         if self.merged:
             warnings.warn("Already merged. Nothing to do.")
             return
-        if self.r[self.active_adapter] > 0:
+        if any(rank > 0 for rank in self.r[self.active_adapter]):
             self.weight.data += self.get_delta_weight(self.active_adapter)
             self.merged = True
 
     def unmerge(self):
-        if self.active_adapter not in self.lora_A.keys():
+        if self.active_adapter not in self.r or len(self.lora_A) == 0:
             return
         if not self.merged:
             warnings.warn("Already unmerged. Nothing to do.")
             return
-        if self.r[self.active_adapter] > 0:
+        if any(rank > 0 for rank in self.r[self.active_adapter]):
             self.weight.data -= self.get_delta_weight(self.active_adapter)
             self.merged = False
 
     def get_delta_weight(self, adapter):
-        return (
-            transpose(
-                self.lora_B[adapter].weight @ self.lora_A[adapter].weight,
-                self.fan_in_fan_out,
-            )
-            * self.scaling[adapter]
-        )
+        if adapter not in self.r:
+            raise KeyError(f"Unknown MELoRA adapter: {adapter!r}")
+        blocks = [
+            (lora_b.weight @ lora_a.weight) * scale
+            for lora_a, lora_b, scale in zip(self.lora_A, self.lora_B, self.scaling)
+        ]
+        return transpose(
+            torch.block_diag(*blocks),
+            self.fan_in_fan_out,
+        ).to(device=self.weight.device, dtype=self.weight.dtype)
 
     def forward(self, x: torch.Tensor):
-        # in_time = time.time()
+        if x.shape[-1] != self.in_features:
+            raise ValueError(f"Expected input last dimension {self.in_features}, got {x.shape[-1]}")
         previous_dtype = x.dtype
-        # if self.active_adapter not in self.lora_A_0.keys():
-        #     return F.linear(x, transpose(self.weight, self.fan_in_fan_out), bias=self.bias)
         if self.disable_adapters:
-            if self.r[self.active_adapter] > 0 and self.merged:
+            if any(rank > 0 for rank in self.r.get(self.active_adapter, ())) and self.merged:
                 self.unmerge()
             result = F.linear(x, transpose(self.weight, self.fan_in_fan_out), bias=self.bias)
-        elif len(self.r[self.active_adapter]) > 0 and not self.merged:
+        elif len(self.r.get(self.active_adapter, ())) > 0 and not self.merged:
             result = F.linear(x, transpose(self.weight, self.fan_in_fan_out), bias=self.bias)
 
             x = x.to(self.lora_A[0].weight.dtype)
             temp = []
             for i, rank in enumerate(self.r[self.active_adapter]):
                 if rank > 0:
-                    temp.append(self.lora_B[i](
-                        self.lora_A[i](self.lora_dropout[i](x[:,:,i*(self.in_features):(i+1)*(self.in_features)]))
-                        )
+                    start = i * self.block_in_features
+                    end = (i + 1) * self.block_in_features
+                    temp.append(
+                        self.lora_B[i](self.lora_A[i](self.lora_dropout[i](x[..., start:end])))
                         * self.scaling[i]
                     )
-            result += torch.concat(temp, dim=-1)
+            result = result + torch.concat(temp, dim=-1)
             del temp
         else:
             result = F.linear(x, transpose(self.weight, self.fan_in_fan_out), bias=self.bias)

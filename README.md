@@ -30,8 +30,9 @@ Trong cấu hình so sánh ban đầu, LoRA có rank `R=8`; MELoRA có `n=2` blo
 | `extended_benmark/` | Chuẩn bị dữ liệu, huấn luyện và đánh giá cuối cho các thí nghiệm tiếng Việt |
 | `scripts/setup_glue.sh` | Cài dependencies và fork PEFT vào môi trường hiện tại |
 | `scripts/run_main.sh` | Chạy một task và một phương pháp với runner của dự án |
-| `scripts/run_glue_suite.sh` | Chạy tuần tự8pilot hoặc24main run theo protocol GLUE đã chốt |
+| `scripts/run_glue_suite.sh` | Chạy tuần tự 8 pilot hoặc 24 main run theo protocol GLUE đã chốt (tự động skip run đã seal) |
 | `scripts/run_extended.sh` | Chạy một cặp backbone–dataset tiếng Việt và một phương pháp |
+| `scripts/run_extended_suite.sh` | Chạy tuần tự 12 pilot hoặc 36 main run cho toàn bộ ma trận tiếng Việt (tự động skip run đã seal) |
 | `scripts/run_glue.sh` | Smoke test runner gốc, không dùng làm kết quả main |
 | `scripts/requirements-glue.txt` | Các dependency trực tiếp được pin cho pipeline |
 | `environments.txt` | Snapshot package từ môi trường Windows CUDA 12.4 đã thử |
@@ -117,14 +118,14 @@ Training seed mặc định là `42`; split seed mặc định là `2026` và kh
 
 ### 4a. Protocol main đã chốt và pilot trên GPU
 
-| Task | Epochs mặc định | LR adapter | Effective batch | Max length |
-| --- | ---: | ---: | ---: | ---: |
-| SST-2 | 60 | 5e-4 | 128 | 256 |
-| MRPC | 30 | 4e-4 | 128 | 256 |
-| STS-B | 40 | 4e-4 | 128 | 256 |
-| CoLA | 80 | 4e-4 | 64 | 256 |
+| Task | Epochs mặc định (D023) | Paper Table 7 | LR adapter | Effective batch | Max length |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| SST-2 | 5 | 60 | 5e-4 | 128 | 256 |
+| MRPC | 5 | 30 | 4e-4 | 128 | 256 |
+| STS-B | 5 | 40 | 4e-4 | 128 | 256 |
+| CoLA | 5 | 80 | 4e-4 | 64 | 256 |
 
-Main dùng FP16, microbatch8, accumulation16hoặc8 và seeds42/43/44. LoRA r8 và MELoRA n2/mini-rank8, cùng alpha16, query/value, cùng adapter count. Chọn checkpoint theo internal-dev metric từng task. Runner chỉ giữ tối đa2checkpoint để giới hạn dung lượng. `--epochs`, batch/accumulation, length và LR vẫn có thể ghi đè; ghi rõ mọi thay đổi khi báo cáo. `--precision fp32` phục vụ CPU smoke hoặc một protocol FP32 được công bố riêng, không tự chuyển từ FP16 sang FP32.
+Main giai đoạn đầu dùng ngân sách **5 epochs** (adapted reproduction; có thể truyền `--epochs` nếu chạy full budget paper), FP16, microbatch 8, accumulation 16 (hoặc 8 cho CoLA) và seeds 42/43/44. LoRA `R=8` và MELoRA `n=2, k=8`, cùng `alpha=16`, `query/value`, cùng adapter count (`294.912`); hỗ trợ tuỳ chỉnh `--rank`, `--num-blocks`, `--lora-alpha`, `--max-train-samples` và `--resume-from-checkpoint auto`. Chọn checkpoint theo internal-dev metric từng task. Runner giữ tối đa 2 checkpoint (`best` + `last`) và tự chia sẻ cache dữ liệu qua `MELORA_DATA_CACHE`. `--precision fp32` phục vụ CPU smoke hoặc một protocol FP32 công bố riêng.
 
 Chạy8pilot100steps trên đúng GPU, xem `resolved_config.json` từng run để đọc `runtime.training_seconds`, peak allocated/reserved bytes và throughput trong training metrics:
 
@@ -174,7 +175,7 @@ python -m extended_benmark.evaluate --run-dir outputs/runs/RUN_ID
 
 Evaluator lưu `test_eval/metrics.json` và `test_eval/predictions.jsonl`; không dùng test để điều chỉnh hyperparameter.
 
-Stage2 cũng hỗ trợ `--precision {fp16,fp32}`, mặc định FP16; công bố precision và budget thực dùng. Ba backbone là `FacebookAI/xlm-roberta-base`, `vinai/phobert-base` và `vinai/phobert-base-v2`. Không chạy stage2 trước khi hoàn thành/xem stage1.
+Stage 2 dùng mặc định `5` epochs (D023), `max_length=256` (D024 — đưa truncation về `0%` trên cả PhoBERT v1/v2 và XLM-R, đồng thời nằm trong giới hạn 256 token của PhoBERT) và `--precision {fp16,fp32}` mặc định FP16. Có thể chạy toàn bộ ma trận tiếng Việt (12 pilot hoặc 36 main run, tự động bỏ qua run đã hoàn tất) bằng `bash scripts/run_extended_suite.sh {pilot|main}`. Không chạy stage 2 trước khi hoàn thành/xem stage 1.
 
 ### 6. Output và đánh giá cuối GLUE
 
