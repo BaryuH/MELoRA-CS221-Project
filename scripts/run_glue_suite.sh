@@ -7,11 +7,14 @@ cd "$ROOT"
 phase=${1:-}
 case "$phase" in
   pilot) seeds=(42); extra=(--max-steps 100) ;;
+  quick) seeds=(42); extra=() ;;
   main) seeds=(42 43 44); extra=() ;;
-  *) echo 'Usage: bash scripts/run_glue_suite.sh {pilot|main}' >&2; exit 2 ;;
+  *) echo 'Usage: bash scripts/run_glue_suite.sh {pilot|quick|main}' >&2; exit 2 ;;
 esac
+declare -A quick_steps=([sst2]=1000 [mrpc]=100 [stsb]=150 [cola]=300)
 output_root=${OUTPUT_ROOT:-outputs/glue}
 for task in sst2 mrpc stsb cola; do
+  if [[ "$phase" == quick ]]; then extra=(--max-steps "${quick_steps[$task]}"); fi
   for method in lora melora; do
     for seed in "${seeds[@]}"; do
       out_dir="$output_root/$phase/$task-$method-s$seed"
@@ -35,3 +38,6 @@ for task in sst2 mrpc stsb cola; do
   done
 done
 printf '%s\n' "Completed $phase training. Final evaluation remains a separate step."
+if [[ "$phase" == quick ]]; then
+  printf '%s\n' 'Quick profile: one seed, capped optimizer steps. Do not report full-paper epochs or seed mean/SD.'
+fi

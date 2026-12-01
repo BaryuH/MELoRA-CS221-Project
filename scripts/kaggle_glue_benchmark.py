@@ -1,4 +1,4 @@
-"""Kaggle T4 GLUE benchmark, gated by a short LoRA/MELoRA pilot."""
+"""Quick step-capped Kaggle T4 GLUE benchmark, gated by a short pilot."""
 import json
 import os
 from pathlib import Path
@@ -8,18 +8,19 @@ import time
 ROOT = Path('/tmp/melora-work')
 PROJECT = ROOT / 'project'
 OUT = Path('/kaggle/working/glue-benchmark')
-COMMIT = 'd7b24dbed1939d4fc3efd2909b7265c30740fe23'
+COMMIT = '1beecda81a30c8aa8a4ab5e32a58e9e4ff613094'
 MODEL_REV = 'e2da8e2f811d1448a5b465c236feacd80ffbac7b'
 DATA_REV = 'bcdcba79d07bc864c1c254ccfcedcce55bcc9a8c'
 TASKS = ('sst2', 'mrpc', 'stsb', 'cola')
 METHODS = ('lora', 'melora')
+QUICK_STEPS = {'sst2':1000,'mrpc':100,'stsb':150,'cola':300}
 
 
 def run_training(python, output, execute):
     """A pilot failure prevents every main run; final splits are never evaluated."""
     common = ['--model-revision', MODEL_REV, '--dataset-revision', DATA_REV,
               '--seed', '42', '--batch-size', '4', '--gradient-accumulation-steps', '8',
-              '--max-length', '128']
+              '--max-length', '128', '--precision', 'fp16']
     for method in METHODS:
         args = [python, '-u', '-m', 'src.project_train', '--task', 'sst2', '--method', method,
                 '--output-dir', str(output / ('pilot-sst2-' + method)), *common,
@@ -29,9 +30,9 @@ def run_training(python, output, execute):
     for task in TASKS:
         for method in METHODS:
             name = task + '-' + method
-            print(f'Main run {completed + 1}/8: {name}, 5 epochs', flush=True)
+            print(f'Quick run {completed + 1}/8: {name}, cap {QUICK_STEPS[task]} optimizer steps', flush=True)
             args = [python, '-u', '-m', 'src.project_train', '--task', task, '--method', method,
-                    '--output-dir', str(output / name), *common, '--epochs', '5']
+                    '--output-dir', str(output / name), *common, '--max-steps',str(QUICK_STEPS[task])]
             execute(args, name)
             completed += 1
             print(f'Main runs completed: {completed}/8 ({completed * 100 / 8:.1f}%)', flush=True)
@@ -81,7 +82,9 @@ def main():
             stream_command(args, OUT / (name + '.log'), PROJECT, env)
 
         run_training(python, OUT, execute)
-        status = {'status': 'complete', 'project_commit': COMMIT, 'total_seconds': time.monotonic() - started}
+        status = {'status': 'complete', 'project_commit': COMMIT, 'total_seconds': time.monotonic() - started,
+                  'profile':'quick-step-cap-v1','seed':42,'step_caps':QUICK_STEPS,
+                  'effective_batch':32,'max_length':128,'precision':'fp16'}
     except BaseException as exc:
         status = {'status': 'failed', 'project_commit': COMMIT, 'error_type': type(exc).__name__,
                   'message': str(exc), 'total_seconds': time.monotonic() - started}

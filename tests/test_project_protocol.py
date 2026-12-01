@@ -70,7 +70,7 @@ def test_vietnamese_models_match_the_three_backbones_in_scope():
     assert set(MODELS.values())=={'vinai/phobert-base','vinai/phobert-base-v2','FacebookAI/xlm-roberta-base'}
 
 
-@pytest.mark.parametrize('phase,jobs',[('pilot',8),('main',24)])
+@pytest.mark.parametrize('phase,jobs',[('pilot',8),('quick',8),('main',24)])
 def test_glue_launcher_forwards_the_complete_job_matrix(tmp_path,phase,jobs):
     bash=Path('C:/Program Files/Git/bin/bash.exe') if os.name=='nt' else Path(shutil.which('bash') or '/missing')
     if not bash.is_file(): pytest.skip('Bash unavailable')
@@ -90,11 +90,15 @@ def test_glue_launcher_forwards_the_complete_job_matrix(tmp_path,phase,jobs):
     def flag(args,name): return args[args.index(name)+1]
     assert {(flag(c,'--task'),flag(c,'--method'),int(flag(c,'--seed'))) for c in calls}=={
         (t,m,s) for t in ['sst2','mrpc','stsb','cola'] for m in ['lora','melora']
-        for s in ([42] if phase=='pilot' else [42,43,44])}
+        for s in ([42] if phase in ('pilot','quick') else [42,43,44])}
     for call in calls:
         assert flag(call,'--precision')=='fp16'
-        assert ('--max-steps' in call)==(phase=='pilot')
+        assert ('--max-steps' in call)==(phase in ('pilot','quick'))
         if phase=='pilot': assert flag(call,'--max-steps')=='100'
+        if phase=='quick':
+            expected={'sst2':1000,'mrpc':100,'stsb':150,'cola':300}
+            assert int(flag(call,'--max-steps'))==expected[flag(call,'--task')]
+            assert '/quick/' in flag(call,'--output-dir').replace('\\','/')
 
 
 @pytest.mark.parametrize('module',['src.project_train','extended_benmark.train'])

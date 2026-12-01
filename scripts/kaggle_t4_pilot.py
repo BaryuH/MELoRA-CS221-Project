@@ -13,7 +13,7 @@ ROOT.mkdir(exist_ok=False)
 PROJECT = ROOT / 'project'
 OUT = Path('/kaggle/working/pilot')
 OUT.mkdir(exist_ok=False)
-COMMIT = 'd7b24dbed1939d4fc3efd2909b7265c30740fe23'
+COMMIT = '1beecda81a30c8aa8a4ab5e32a58e9e4ff613094'
 MODEL_REV = 'e2da8e2f811d1448a5b465c236feacd80ffbac7b'
 DATA_REV = 'bcdcba79d07bc864c1c254ccfcedcce55bcc9a8c'
 
