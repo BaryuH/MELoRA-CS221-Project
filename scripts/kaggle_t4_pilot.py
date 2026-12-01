@@ -45,8 +45,15 @@ try:
     for method in ('lora', 'melora'):
         print('Starting', method, flush=True)
         with (OUT / (method + '.log')).open('w', encoding='utf-8') as log:
-            result = subprocess.run([python, '-u', '-c', worker, str(OUT), method], cwd=PROJECT, env=env, stdout=log, stderr=subprocess.STDOUT)
-        if result.returncode:
+            with subprocess.Popen([python, '-u', '-c', worker, str(OUT), method],
+                                  cwd=PROJECT, env=env, stdout=subprocess.PIPE,
+                                  stderr=subprocess.STDOUT, text=True, bufsize=1) as process:
+                for line in process.stdout:
+                    log.write(line)
+                    log.flush()
+                    print(line, end='', flush=True)
+                returncode = process.wait()
+        if returncode:
             raise RuntimeError(method + ' failed; see pilot log')
     (OUT / 'status.json').write_text(json.dumps({'status': 'complete', 'whole_job_seconds': time.monotonic() - started}, indent=2))
 except BaseException as exc:

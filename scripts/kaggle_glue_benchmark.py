@@ -21,16 +21,34 @@ def run_training(python, output, execute):
               '--seed', '42', '--batch-size', '4', '--gradient-accumulation-steps', '8',
               '--max-length', '128']
     for method in METHODS:
-        args = [python, '-m', 'src.project_train', '--task', 'sst2', '--method', method,
+        args = [python, '-u', '-m', 'src.project_train', '--task', 'sst2', '--method', method,
                 '--output-dir', str(output / ('pilot-sst2-' + method)), *common,
                 '--max-steps', '4']
         execute(args, 'pilot-sst2-' + method)
+    completed = 0
     for task in TASKS:
         for method in METHODS:
             name = task + '-' + method
-            args = [python, '-m', 'src.project_train', '--task', task, '--method', method,
-                    '--output-dir', str(output / name), *common, '--epochs', '3']
+            print(f'Main run {completed + 1}/8: {name}, 5 epochs', flush=True)
+            args = [python, '-u', '-m', 'src.project_train', '--task', task, '--method', method,
+                    '--output-dir', str(output / name), *common, '--epochs', '5']
             execute(args, name)
+            completed += 1
+            print(f'Main runs completed: {completed}/8 ({completed * 100 / 8:.1f}%)', flush=True)
+
+
+def stream_command(args, log_path, cwd, env):
+    """Mirror subprocess output to the saved log and the Kaggle execution log."""
+    with log_path.open('w', encoding='utf-8') as file:
+        with subprocess.Popen(args, cwd=cwd, env=env, stdout=subprocess.PIPE,
+                              stderr=subprocess.STDOUT, text=True, bufsize=1) as process:
+            for line in process.stdout:
+                file.write(line)
+                file.flush()
+                print(line, end='', flush=True)
+            returncode = process.wait()
+    if returncode:
+        raise subprocess.CalledProcessError(returncode, args)
 
 
 def main():
@@ -60,8 +78,7 @@ def main():
 
         def execute(args, name):
             print('Starting', name, flush=True)
-            with (OUT / (name + '.log')).open('w', encoding='utf-8') as file:
-                subprocess.run(args, check=True, cwd=PROJECT, env=env, stdout=file, stderr=subprocess.STDOUT)
+            stream_command(args, OUT / (name + '.log'), PROJECT, env)
 
         run_training(python, OUT, execute)
         status = {'status': 'complete', 'project_commit': COMMIT, 'total_seconds': time.monotonic() - started}

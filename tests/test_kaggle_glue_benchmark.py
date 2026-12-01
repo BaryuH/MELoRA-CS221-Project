@@ -1,9 +1,10 @@
 """Pilot failure must prevent expensive main runs on Kaggle."""
 from pathlib import Path
-
+import subprocess
+import sys
 import pytest
 
-from scripts.kaggle_glue_benchmark import run_training
+from scripts.kaggle_glue_benchmark import run_training, stream_command
 
 
 def test_failed_pilot_never_starts_main(tmp_path):
@@ -31,4 +32,14 @@ def test_successful_pilot_runs_each_glue_pair(tmp_path):
         assert args[args.index('--seed') + 1] == '42'
         assert Path(args[args.index('--output-dir') + 1]) == tmp_path / name
         if not name.startswith('pilot-'):
-            assert args[args.index('--epochs') + 1] == '3'
+            assert args[args.index('--epochs') + 1] == '5'
+
+
+def test_stream_command_saves_output_and_propagates_failure(tmp_path, capsys):
+    log = tmp_path / 'run.log'
+    with pytest.raises(subprocess.CalledProcessError):
+        stream_command([sys.executable, '-u', '-c',
+                        'import sys; print("step 2/10 epoch 0.2"); sys.exit(3)'],
+                       log, tmp_path, None)
+    assert 'step 2/10 epoch 0.2' in log.read_text(encoding='utf-8')
+    assert 'step 2/10 epoch 0.2' in capsys.readouterr().out
