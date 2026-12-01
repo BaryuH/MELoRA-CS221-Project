@@ -111,7 +111,8 @@ def set_peft_model_state_dict(model, peft_model_state_dict, adapter_name="defaul
             state_dict[key] = value
     else:
         state_dict = peft_model_state_dict
-    if config.peft_type in (PeftType.MELORA):
+    # Project fix: compare adapter type exactly; LORA is a substring of MELORA.
+    if config.peft_type == PeftType.MELORA:
         peft_model_state_dict = {}
         parameter_prefix = "lora_"
         for k, v in state_dict.items():

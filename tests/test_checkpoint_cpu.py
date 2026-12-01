@@ -3,7 +3,7 @@ import copy
 
 import pytest
 import torch
-from peft import LoraConfig, MELoraConfig, PeftModel, TaskType, get_peft_model
+from peft import LoraConfig, MELoraConfig, PeftModel, TaskType, get_peft_model, get_peft_model_state_dict
 from transformers import RobertaConfig, RobertaForSequenceClassification
 
 
@@ -45,6 +45,11 @@ def test_classifier_and_adapter_train_and_reload(method, tmp_path):
     model.save_pretrained(tmp_path)
     restored = PeftModel.from_pretrained(original, tmp_path)
     restored.eval()
+    expected_adapter = {k: v for k, v in get_peft_model_state_dict(model).items() if "lora_" in k}
+    restored_adapter = {k: v for k, v in get_peft_model_state_dict(restored).items() if "lora_" in k}
+    assert expected_adapter.keys() == restored_adapter.keys()
+    for key in expected_adapter:
+        torch.testing.assert_close(restored_adapter[key], expected_adapter[key], rtol=0, atol=0)
     with torch.no_grad():
         actual = restored(**batch).logits
     torch.testing.assert_close(actual, expected, rtol=1e-5, atol=1e-6)
