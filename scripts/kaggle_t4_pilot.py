@@ -8,9 +8,10 @@ import time
 
 os.environ['CUDA_VISIBLE_DEVICES'] = '0'
 os.environ['HF_HUB_DISABLE_TELEMETRY'] = '1'
-ROOT = Path('/kaggle/working')
+ROOT = Path('/tmp/melora-work')
+ROOT.mkdir(exist_ok=False)
 PROJECT = ROOT / 'project'
-OUT = ROOT / 'pilot'
+OUT = Path('/kaggle/working/pilot')
 OUT.mkdir(exist_ok=False)
 COMMIT = 'd7b24dbed1939d4fc3efd2909b7265c30740fe23'
 MODEL_REV = 'e2da8e2f811d1448a5b465c236feacd80ffbac7b'

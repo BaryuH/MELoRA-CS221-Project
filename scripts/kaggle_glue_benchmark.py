@@ -5,9 +5,9 @@ from pathlib import Path
 import subprocess
 import time
 
-ROOT = Path('/kaggle/working')
+ROOT = Path('/tmp/melora-work')
 PROJECT = ROOT / 'project'
-OUT = ROOT / 'glue-benchmark'
+OUT = Path('/kaggle/working/glue-benchmark')
 COMMIT = 'd7b24dbed1939d4fc3efd2909b7265c30740fe23'
 MODEL_REV = 'e2da8e2f811d1448a5b465c236feacd80ffbac7b'
 DATA_REV = 'bcdcba79d07bc864c1c254ccfcedcce55bcc9a8c'
@@ -39,6 +39,7 @@ def main():
     OUT.mkdir(exist_ok=False)
     started = time.monotonic()
     try:
+        ROOT.mkdir(exist_ok=False)
         subprocess.run(['git', 'clone', 'https://github.com/BaryuH/MELoRA-CS221-Project.git', str(PROJECT)], check=True)
         subprocess.run(['git', '-C', str(PROJECT), 'checkout', '--detach', COMMIT], check=True)
         actual = subprocess.check_output(['git', '-C', str(PROJECT), 'rev-parse', 'HEAD'], text=True).strip()
