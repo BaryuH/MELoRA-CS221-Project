@@ -1,6 +1,13 @@
-# MELoRA Reproduction trên GLUE
+# MELoRA Reproduction và mở rộng trên tiếng Việt
 
-Đồ án cuối kỳ NLP tìm hiểu và đánh giá **LoRA** và **MELoRA** trên SST-2, MRPC, STS-B và CoLA.
+Đồ án cuối kỳ NLP tìm hiểu và so sánh **LoRA** với **MELoRA** theo hai phần:
+
+| Phần | Backbone | Dataset | Thiết lập so sánh |
+| --- | --- | --- | --- |
+| Reproduce | RoBERTa-base | SST-2, MRPC, STS-B, CoLA | LoRA và MELoRA trên từng task |
+| Mở rộng | PhoBERT base, PhoBERT base v2, XLM-R base | Hai dataset tiếng Việt | LoRA và MELoRA trên từng cặp backbone–dataset |
+
+Trong từng cặp so sánh, giữ nhất quán dữ liệu, split, tokenizer, seed và ngân sách huấn luyện. Tên hai dataset tiếng Việt chưa được xác định. Pipeline hiện tại mới hỗ trợ RoBERTa-base và bốn task GLUE; phần mở rộng tiếng Việt chưa được triển khai hoặc kiểm tra.
 
 ## Method Overview
 
