@@ -30,6 +30,10 @@ def test_successful_pilot_runs_each_glue_pair(tmp_path):
     assert len(launched) == 10
     for args, name in launched:
         assert args[args.index('--seed') + 1] == '42'
+        assert args[args.index('--batch-size') + 1] == '8'
+        assert args[args.index('--max-length') + 1] == '256'
+        assert args[args.index('--precision') + 1] == 'fp16'
+        assert args[args.index('--gradient-accumulation-steps') + 1] == ('8' if name.startswith('cola-') else '16')
         assert Path(args[args.index('--output-dir') + 1]) == tmp_path / name
         if not name.startswith('pilot-'):
             assert args[args.index('--epochs') + 1] == '5'

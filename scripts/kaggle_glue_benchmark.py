@@ -8,7 +8,7 @@ import time
 ROOT = Path('/tmp/melora-work')
 PROJECT = ROOT / 'project'
 OUT = Path('/kaggle/working/glue-benchmark')
-COMMIT = 'd7b24dbed1939d4fc3efd2909b7265c30740fe23'
+COMMIT = '1beecda81a30c8aa8a4ab5e32a58e9e4ff613094'
 MODEL_REV = 'e2da8e2f811d1448a5b465c236feacd80ffbac7b'
 DATA_REV = 'bcdcba79d07bc864c1c254ccfcedcce55bcc9a8c'
 TASKS = ('sst2', 'mrpc', 'stsb', 'cola')
@@ -17,12 +17,13 @@ METHODS = ('lora', 'melora')
 
 def run_training(python, output, execute):
     """A pilot failure prevents every main run; final splits are never evaluated."""
-    common = ['--model-revision', MODEL_REV, '--dataset-revision', DATA_REV,
-              '--seed', '42', '--batch-size', '4', '--gradient-accumulation-steps', '8',
-              '--max-length', '128']
+    def common(task):
+        return ['--model-revision', MODEL_REV, '--dataset-revision', DATA_REV,
+                '--seed', '42', '--batch-size', '8', '--gradient-accumulation-steps',
+                '8' if task == 'cola' else '16', '--max-length', '256', '--precision', 'fp16']
     for method in METHODS:
         args = [python, '-u', '-m', 'src.project_train', '--task', 'sst2', '--method', method,
-                '--output-dir', str(output / ('pilot-sst2-' + method)), *common,
+                '--output-dir', str(output / ('pilot-sst2-' + method)), *common('sst2'),
                 '--max-steps', '4']
         execute(args, 'pilot-sst2-' + method)
     completed = 0
@@ -31,7 +32,7 @@ def run_training(python, output, execute):
             name = task + '-' + method
             print(f'Main run {completed + 1}/8: {name}, 5 epochs', flush=True)
             args = [python, '-u', '-m', 'src.project_train', '--task', task, '--method', method,
-                    '--output-dir', str(output / name), *common, '--epochs', '5']
+                    '--output-dir', str(output / name), *common(task), '--epochs', '5']
             execute(args, name)
             completed += 1
             print(f'Main runs completed: {completed}/8 ({completed * 100 / 8:.1f}%)', flush=True)
