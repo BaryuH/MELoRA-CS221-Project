@@ -59,7 +59,7 @@ python -c "import torch; print(torch.__version__, torch.version.cuda, torch.cuda
 ### 2. Kiểm tra trước khi training
 
 ```bash
-python -m pytest tests/test_upstream_melora_cpu.py tests/test_checkpoint_cpu.py tests/test_project_data.py tests/test_project_evaluate.py tests/test_vietnam_data.py -q
+python -m pytest tests/test_upstream_melora_cpu.py tests/test_checkpoint_cpu.py tests/test_project_data.py tests/test_project_evaluate.py tests/test_vietnam_data.py tests/test_vietnam_evaluate.py -q
 ```
 
 Các kiểm tra bao gồm forward/gradient block-diagonal, trường hợp một block tương đương LoRA, cập nhật classifier, lưu/nạp checkpoint và split/metric. Giữ smoke và pilot giới hạn trước khi chạy GPU dài.
