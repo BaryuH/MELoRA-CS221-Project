@@ -1,0 +1,76 @@
+"""Kaggle T4 GLUE benchmark, gated by a short LoRA/MELoRA pilot."""
+import json
+import os
+from pathlib import Path
+import subprocess
+import time
+
+ROOT = Path('/kaggle/working')
+PROJECT = ROOT / 'project'
+OUT = ROOT / 'glue-benchmark'
+COMMIT = 'd7b24dbed1939d4fc3efd2909b7265c30740fe23'
+MODEL_REV = 'e2da8e2f811d1448a5b465c236feacd80ffbac7b'
+DATA_REV = 'bcdcba79d07bc864c1c254ccfcedcce55bcc9a8c'
+TASKS = ('sst2', 'mrpc', 'stsb', 'cola')
+METHODS = ('lora', 'melora')
+
+
+def run_training(python, output, execute):
+    """A pilot failure prevents every main run; final splits are never evaluated."""
+    common = ['--model-revision', MODEL_REV, '--dataset-revision', DATA_REV,
+              '--seed', '42', '--batch-size', '4', '--gradient-accumulation-steps', '8',
+              '--max-length', '128']
+    for method in METHODS:
+        args = [python, '-m', 'src.project_train', '--task', 'sst2', '--method', method,
+                '--output-dir', str(output / ('pilot-sst2-' + method)), *common,
+                '--max-steps', '4']
+        execute(args, 'pilot-sst2-' + method)
+    for task in TASKS:
+        for method in METHODS:
+            name = task + '-' + method
+            args = [python, '-m', 'src.project_train', '--task', task, '--method', method,
+                    '--output-dir', str(output / name), *common, '--epochs', '3']
+            execute(args, name)
+
+
+def main():
+    os.environ['CUDA_VISIBLE_DEVICES'] = '0'
+    os.environ['HF_HUB_DISABLE_TELEMETRY'] = '1'
+    OUT.mkdir(exist_ok=False)
+    started = time.monotonic()
+    try:
+        subprocess.run(['git', 'clone', 'https://github.com/BaryuH/MELoRA-CS221-Project.git', str(PROJECT)], check=True)
+        subprocess.run(['git', '-C', str(PROJECT), 'checkout', '--detach', COMMIT], check=True)
+        actual = subprocess.check_output(['git', '-C', str(PROJECT), 'rev-parse', 'HEAD'], text=True).strip()
+        if actual != COMMIT:
+            raise RuntimeError('Unexpected project commit')
+        archive = ROOT / 'micromamba.tar.bz2'
+        subprocess.run(['curl', '-fsSL', 'https://micro.mamba.pm/api/micromamba/linux-64/latest', '-o', str(archive)], check=True)
+        subprocess.run(['tar', '-xjf', str(archive), '-C', str(ROOT), 'bin/micromamba'], check=True)
+        env = dict(os.environ, MAMBA_ROOT_PREFIX=str(ROOT / 'mamba-root'))
+        prefix = ROOT / 'python310'
+        python = str(prefix / 'bin/python')
+        subprocess.run([str(ROOT / 'bin/micromamba'), 'create', '-y', '-p', str(prefix), '-c', 'conda-forge', 'python=3.10', 'pip'], check=True, env=env)
+        subprocess.run([python, '-m', 'pip', 'install', 'torch==2.4.1', '--index-url', 'https://download.pytorch.org/whl/cu124'], check=True, env=env)
+        subprocess.run(['bash', str(PROJECT / 'scripts/setup_glue.sh')], check=True, cwd=PROJECT, env=dict(env, PYTHON=python))
+        subprocess.run([python, '-c', 'import sys,torch; assert sys.version_info[:2] == (3,10); assert torch.__version__.startswith("2.4.1") and torch.version.cuda == "12.4"; assert torch.cuda.is_available() and torch.cuda.device_count() == 1; assert "T4" in torch.cuda.get_device_name(0); print(torch.cuda.get_device_name(0), flush=True)'], check=True, env=env)
+        with (OUT / 'packages.txt').open('w', encoding='utf-8') as file:
+            subprocess.run([python, '-m', 'pip', 'freeze'], check=True, env=env, stdout=file)
+
+        def execute(args, name):
+            print('Starting', name, flush=True)
+            with (OUT / (name + '.log')).open('w', encoding='utf-8') as file:
+                subprocess.run(args, check=True, cwd=PROJECT, env=env, stdout=file, stderr=subprocess.STDOUT)
+
+        run_training(python, OUT, execute)
+        status = {'status': 'complete', 'project_commit': COMMIT, 'total_seconds': time.monotonic() - started}
+    except BaseException as exc:
+        status = {'status': 'failed', 'project_commit': COMMIT, 'error_type': type(exc).__name__,
+                  'message': str(exc), 'total_seconds': time.monotonic() - started}
+        (OUT / 'status.json').write_text(json.dumps(status, indent=2) + '\n', encoding='utf-8')
+        raise
+    (OUT / 'status.json').write_text(json.dumps(status, indent=2) + '\n', encoding='utf-8')
+
+
+if __name__ == '__main__':
+    main()
