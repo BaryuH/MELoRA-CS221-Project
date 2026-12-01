@@ -39,7 +39,9 @@ Trong cấu hình so sánh ban đầu, LoRA có rank `R=8`; MELoRA có `n=2` blo
 
 ### 1. Cài đặt môi trường
 
-Chạy từ thư mục gốc repository; cần Bash và Python 3.10. Dưới đây là cấu hình **CUDA 12.4** đã smoke trên Windows với RTX 4060. PyTorch 2.4.1 khác với 2.0.1 trong hướng dẫn gốc của tác giả; chọn wheel phù hợp driver và hệ điều hành.
+GPU mục tiêu là **Kaggle T4** hoặc **RTX 4090 24 GB** với stack CUDA 12.4. Hai môi trường này cần được kiểm tra riêng trước main; các smoke đã thực hiện trên RTX 4060 local không chứng minh tốc độ hay khả năng chạy trên GPU mục tiêu.
+
+Chạy từ thư mục gốc repository; cần Bash và Python 3.10. Ví dụ dưới dùng wheel PyTorch CUDA 12.4, đã smoke trên Windows với RTX 4060. PyTorch 2.4.1 khác với 2.0.1 trong hướng dẫn gốc của tác giả; chọn wheel phù hợp driver và hệ điều hành.
 
 ```bash
 conda create -n MELoRA python=3.10
@@ -55,6 +57,8 @@ Lần đầu tải model và GLUE từ Hugging Face cần kết nối internet. 
 ```bash
 python -c "import torch; print(torch.__version__, torch.version.cuda, torch.cuda.is_available())"
 ```
+
+Nếu môi trường cấp nhiều GPU, chọn một GPU cho từng run bằng `export CUDA_VISIBLE_DEVICES=0` trước khi chạy các lệnh bên dưới. Chạy pilot trên đúng GPU mục tiêu để đo VRAM và thời gian; giữ cùng GPU, precision và effective batch giữa LoRA và MELoRA khi so sánh.
 
 ### 2. Kiểm tra trước khi training
 
