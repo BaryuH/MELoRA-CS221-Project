@@ -23,7 +23,8 @@ TASK_KEYS = {
 
 
 def _group_key(row, keys):
-    return tuple(" ".join(unicodedata.normalize("NFC", row[key]).split()) for key in keys)
+    parts=tuple(" ".join(unicodedata.normalize("NFC", row[key]).split()) for key in keys)
+    return tuple(sorted(parts)) if len(parts)==2 else parts
 
 
 def _group_fingerprint(key):
@@ -55,7 +56,7 @@ def _split_groups(dataset, keys, seed):
     # Sort before shuffling so group choice is independent of dataset encounter order.
     group_keys = sorted(groups)
     random.Random(seed).shuffle(group_keys)
-    target = math.ceil(len(dataset) * 0.05)
+    target = math.ceil(len(dataset) * 0.10)
     selected = set()
     count = 0
     for key in group_keys[:-1]:
@@ -84,9 +85,13 @@ def prepare_data(task, tokenizer, split_seed, output_dir, max_length, dataset_re
     train_source, final_source = raw["train"], raw["validation"]
     _validate_rows(train_source, task, "train")
     _validate_rows(final_source, task, "validation")
-    train_indices, dev_indices = _split_groups(train_source, keys, split_seed)
-    train = train_source.select(train_indices)
-    dev = train_source.select(dev_indices)
+    final_keys={_group_key(row,keys) for row in final_source}
+    eligible=[i for i,row in enumerate(train_source) if _group_key(row,keys) not in final_keys]
+    removed=[row['idx'] for row in train_source if _group_key(row,keys) in final_keys]
+    clean=train_source.select(eligible)
+    train_indices, dev_indices = _split_groups(clean, keys, split_seed)
+    train = clean.select(train_indices)
+    dev = clean.select(dev_indices)
     fingerprints = {"train": train_source._fingerprint, "validation": final_source._fingerprint}
 
     def entries(dataset):
@@ -102,6 +107,10 @@ def prepare_data(task, tokenizer, split_seed, output_dir, max_length, dataset_re
         "dataset_fingerprints": fingerprints,
         "train": entries(train),
         "dev": entries(dev),
+        "final": entries(final_source),
+        "dev_fraction":0.10,
+        "overlap_removal":{"count":len(removed),"sample_ids":removed,
+                           "policy":"Remove normalized train inputs matching official validation before fit/dev splitting; final unchanged."},
     }
     output_path = Path(output_dir)
     output_path.mkdir(parents=True, exist_ok=True)
@@ -125,15 +134,23 @@ def prepare_data(task, tokenizer, split_seed, output_dir, max_length, dataset_re
     return train, dev, final, metadata
 
 
+def finite_predictions(eval_prediction):
+    predictions=eval_prediction.predictions
+    if isinstance(predictions,tuple): predictions=predictions[0]
+    predictions=np.asarray(predictions)
+    labels=np.asarray(eval_prediction.label_ids).reshape(-1)
+    if predictions.ndim not in (1,2) or len(labels)==0 or len(predictions)!=len(labels):
+        raise ValueError('Expected nonempty aligned predictions and labels')
+    if not np.isfinite(predictions).all() or not np.isfinite(labels).all():
+        raise ValueError('Predictions and labels must be finite before computing metrics')
+    return predictions,labels
+
+
 def compute_metrics(task, eval_prediction):
     """Return GLUE metrics, defining undefined correlations as zero."""
     if task not in TASK_KEYS:
         raise ValueError(f"Unsupported GLUE task: {task}")
-    predictions = eval_prediction.predictions
-    if isinstance(predictions, tuple):
-        predictions = predictions[0]
-    predictions = np.asarray(predictions)
-    labels = np.asarray(eval_prediction.label_ids).reshape(-1)
+    predictions,labels=finite_predictions(eval_prediction)
     if task == "stsb":
         predictions = predictions.reshape(-1)
         if len(labels) < 2 or np.ptp(labels) == 0 or np.ptp(predictions) == 0:

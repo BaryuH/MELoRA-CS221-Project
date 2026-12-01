@@ -72,7 +72,7 @@ def test_vsfc_official_splits_and_raw_xlmr(monkeypatch, tmp_path):
     assert train["label"] == [0, 1, 2, 0, 1, 2]
 
 
-@pytest.mark.parametrize("model", ["vinai/phobert-base", "vinai/phobert-base-v2"])
+@pytest.mark.parametrize("model", ["vinai/phobert-base"])
 def test_phobert_segments_every_input(monkeypatch, tmp_path, model):
     import sys
     fake = SimpleNamespace(ViTokenizer=SimpleNamespace(tokenize=lambda text: "SEG:" + text))
@@ -90,3 +90,9 @@ def test_metrics():
     metrics = data.compute_metrics(prediction)
     assert metrics["accuracy"] == pytest.approx(2 / 3)
     assert metrics["macro_f1"] == pytest.approx(2 / 3)
+
+
+@pytest.mark.parametrize('bad',[float('nan'),float('inf'),float('-inf')])
+def test_invalid_logits_cannot_become_perfect_predictions(bad):
+    with pytest.raises(ValueError,match='finite'):
+        data.compute_metrics(SimpleNamespace(predictions=np.array([[0,bad],[2,0]]),label_ids=np.array([1,0])))

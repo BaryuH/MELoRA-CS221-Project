@@ -16,11 +16,11 @@ from peft.utils import load_peft_weights
 from transformers import AutoModelForSequenceClassification, AutoTokenizer, DataCollatorWithPadding, TrainingArguments, set_seed
 
 from extended_benmark.data import DATASETS, compute_metrics, prepare_data
+from src.project_artifacts import seal_selection
 
 ROOT = Path(__file__).resolve().parent.parent
 MODELS = {
     "phobert-base": "vinai/phobert-base",
-    "phobert-base-v2": "vinai/phobert-base-v2",
     "xlm-roberta-base": "FacebookAI/xlm-roberta-base",
 }
 
@@ -39,6 +39,7 @@ def parse_args():
     parser.add_argument("--batch-size", type=positive_int, default=8)
     parser.add_argument("--gradient-accumulation-steps", type=positive_int, default=4)
     parser.add_argument("--max-length", type=positive_int, default=128)
+    parser.add_argument('--precision',choices=('fp16','fp32'),default='fp16')
     parser.add_argument("--learning-rate", type=float, default=5e-4)
     args = parser.parse_args()
     if not 0 < args.epochs < float("inf") or not 0 < args.learning_rate < float("inf"):
@@ -71,13 +72,17 @@ def save_selected_adapter(trainer, output):
         "global_step": trainer.state.global_step,
         "actual_epochs": trainer.state.epoch,
     }
-    (output / "selection.json").write_text(json.dumps(selection, indent=2) + "\n", encoding="utf-8")
+    seal_selection(output,selection)
 
 
 def main():
     args = parse_args()
+    if args.precision=='fp16' and not torch.cuda.is_available():
+        raise RuntimeError('FP16 runs require CUDA; use --precision fp32 for an explicit CPU smoke')
     if int(os.environ.get("WORLD_SIZE", "1")) != 1:
         raise RuntimeError("This runner supports one process only")
+    if torch.cuda.device_count()>1:
+        raise RuntimeError('Select exactly one visible GPU using CUDA_VISIBLE_DEVICES before running')
     if not Path(peft.__file__).resolve().is_relative_to((ROOT / "src" / "peft-0.5.0" / "src").resolve()):
         raise RuntimeError(f"Expected the repository PEFT fork, got {peft.__file__}")
     output = Path(args.output_dir).resolve()
@@ -104,6 +109,7 @@ def main():
         evaluation_strategy="epoch", save_strategy="epoch", load_best_model_at_end=True,
         metric_for_best_model="macro_f1", greater_is_better=True,
         save_safetensors=False, logging_steps=10, report_to=[],
+        fp16=args.precision=='fp16',save_total_limit=2,
     )
     config = {
         **vars(args), "model_id": model_id, "dataset_spec": DATASETS[args.dataset],
@@ -114,6 +120,7 @@ def main():
         "optimizer": "torch.optim.AdamW", "data": data_metadata,
         "effective_batch_size": args.batch_size * args.gradient_accumulation_steps * max(1, training_args.n_gpu),
         "runtime": {"device": str(training_args.device), "torch": torch.__version__,
+                    "precision":args.precision,
                     "cuda_runtime": torch.version.cuda,
                     "gpu": torch.cuda.get_device_name(training_args.device) if training_args.device.type == "cuda" else None},
     }
@@ -132,7 +139,6 @@ def main():
     if training_args.device.type == "cuda":
         torch.cuda.synchronize()
     training_seconds = time.perf_counter() - train_started
-    save_selected_adapter(trainer, output)
     config["actual_epochs"] = trainer.state.epoch
     config["global_step"] = trainer.state.global_step
     config["runtime"].update({
@@ -142,6 +148,7 @@ def main():
         "peak_reserved_bytes": torch.cuda.max_memory_reserved() if training_args.device.type == "cuda" else None,
     })
     config_path.write_text(json.dumps(config, indent=2, default=str) + "\n", encoding="utf-8")
+    save_selected_adapter(trainer, output)
 
 
 if __name__ == "__main__":

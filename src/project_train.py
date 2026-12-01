@@ -2,10 +2,12 @@
 """Train one pinned LoRA or MELoRA GLUE run using internal dev only."""
 import argparse
 import json
+import math
 import os
 from pathlib import Path
 import re
 import sys
+import time
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src" / "peft-0.5.0" / "src"))
@@ -18,9 +20,11 @@ from peft.utils.other import ModulesToSaveWrapper
 from transformers import AutoModelForSequenceClassification, AutoTokenizer, DataCollatorWithPadding, Trainer, TrainingArguments, set_seed
 
 from src.project_data import compute_metrics, prepare_data
+from src.project_artifacts import seal_selection
 
 MODEL = "FacebookAI/roberta-base"
 PRIMARY_METRICS = {"sst2": "accuracy", "mrpc": "accuracy", "stsb": "pearson", "cola": "matthews_correlation"}
+TASK_DEFAULTS = {'sst2':(60,128,5e-4),'mrpc':(30,128,4e-4),'stsb':(40,128,4e-4),'cola':(80,64,4e-4)}
 
 
 def sha_revision(value):
@@ -44,16 +48,24 @@ def parse_args():
     parser.add_argument("--model-revision", required=True, type=sha_revision)
     parser.add_argument("--dataset-revision", required=True, type=sha_revision)
     parser.add_argument("--max-steps", type=positive_int, default=None)
-    parser.add_argument("--epochs", type=float, default=3.0)
+    parser.add_argument("--epochs", type=float, default=None)
     parser.add_argument("--batch-size", type=positive_int, default=8)
-    parser.add_argument("--gradient-accumulation-steps", type=positive_int, default=4)
+    parser.add_argument("--gradient-accumulation-steps", type=positive_int, default=None)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--split-seed", type=int, default=2026)
-    parser.add_argument("--max-length", type=positive_int, default=128)
+    parser.add_argument("--max-length", type=positive_int, default=256)
+    parser.add_argument('--precision',choices=('fp16','fp32'),default='fp16')
     parser.add_argument("--learning-rate", type=float, default=None)
     args = parser.parse_args()
-    if not args.epochs > 0 or (args.learning_rate is not None and not args.learning_rate > 0):
-        parser.error("epochs and learning rate must be positive")
+    epochs,effective_batch,lr=TASK_DEFAULTS[args.task]
+    if args.epochs is None: args.epochs=epochs
+    if args.learning_rate is None: args.learning_rate=lr
+    if args.gradient_accumulation_steps is None:
+        if effective_batch%args.batch_size:
+            parser.error('batch-size must divide the task effective batch, or set gradient-accumulation-steps explicitly')
+        args.gradient_accumulation_steps=effective_batch//args.batch_size
+    if not all(math.isfinite(x) and x>0 for x in (args.epochs,args.learning_rate)):
+        parser.error("epochs and learning rate must be finite and positive")
     return args
 
 
@@ -132,13 +144,17 @@ def save_selected_adapter(trainer, output, task):
         "metric": PRIMARY_METRICS[task],
         "global_step": trainer.state.global_step,
     }
-    (output / "selection.json").write_text(json.dumps(selection, indent=2) + "\n", encoding="utf-8")
+    seal_selection(output,selection)
 
 
 def main():
     args = parse_args()
+    if args.precision=='fp16' and not torch.cuda.is_available():
+        raise RuntimeError('FP16 main runs require CUDA; use --precision fp32 only for an explicit CPU smoke')
     if int(os.environ.get("WORLD_SIZE", "1")) != 1:
         raise RuntimeError("This runner supports one process only")
+    if torch.cuda.device_count()>1:
+        raise RuntimeError('Select exactly one visible GPU using CUDA_VISIBLE_DEVICES before running')
     if not Path(peft.__file__).resolve().is_relative_to((ROOT / "src" / "peft-0.5.0" / "src").resolve()):
         raise RuntimeError(f"Expected the repository PEFT fork, got {peft.__file__}")
     output = Path(args.output_dir).resolve()
@@ -165,6 +181,7 @@ def main():
         evaluation_strategy="epoch", save_strategy="epoch", load_best_model_at_end=True,
         metric_for_best_model=PRIMARY_METRICS[args.task], greater_is_better=True,
         save_safetensors=False, logging_steps=10, report_to=[],
+        fp16=args.precision=='fp16',save_total_limit=2,
     )
     config_metadata = {
         **vars(args),
@@ -195,7 +212,18 @@ def main():
         compute_metrics=lambda prediction: compute_metrics(args.task, prediction),
         optimizers=(optimizer, None),
     )
-    trainer.train()
+    if training_args.device.type=='cuda':
+        torch.cuda.synchronize(); torch.cuda.reset_peak_memory_stats()
+    started=time.perf_counter()
+    result=trainer.train()
+    if training_args.device.type=='cuda': torch.cuda.synchronize()
+    config_metadata['global_step']=trainer.state.global_step
+    config_metadata['actual_epochs']=trainer.state.epoch
+    config_metadata['runtime'].update(training_seconds=time.perf_counter()-started,training_metrics=result.metrics,
+        precision=args.precision,
+        peak_allocated_bytes=torch.cuda.max_memory_allocated() if training_args.device.type=='cuda' else None,
+        peak_reserved_bytes=torch.cuda.max_memory_reserved() if training_args.device.type=='cuda' else None)
+    (output/'resolved_config.json').write_text(json.dumps(config_metadata,indent=2,default=str)+'\n',encoding='utf-8')
     save_selected_adapter(trainer, output, args.task)
 
 
