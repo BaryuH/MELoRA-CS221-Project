@@ -55,9 +55,9 @@ def test_grouped_split_and_manifest_are_deterministic(monkeypatch, tmp_path, tas
     train2, dev2, _, meta2 = project_data.prepare_data(task, Tokenizer(), 2026, tmp_path / "b", 128, "revision")
     assert calls == [("glue", task, "revision")] * 2
     assert train["idx"] == train2["idx"] and dev["idx"] == dev2["idx"]
-    assert len(dev) >= 2 and len(train) + len(dev) == 40
+    assert len(dev) >= 4 and len(train) + len(dev) == 37
     assert set(train["idx"]).isdisjoint(dev["idx"])
-    assert ({0, 1} <= set(train["idx"])) or ({0, 1} <= set(dev["idx"]))
+    assert not ({0,1,2} & set(train['idx']+dev['idx']))
     assert final["idx"] == [100, 101]
     assert all(len(call[0]) == len(project_data.TASK_KEYS[task]) and call[1:] == (True, 128) for call in tokenizer.calls)
     manifest_bytes = (tmp_path / "a" / "sample_manifest.json").read_bytes()
@@ -73,10 +73,10 @@ def test_grouped_split_and_manifest_are_deterministic(monkeypatch, tmp_path, tas
     assert meta["counts"] == {"train": len(train), "dev": len(dev), "final": 2}
 
 
-def test_unbalanced_groups_still_reserve_five_percent():
+def test_unbalanced_groups_still_reserve_ten_percent():
     rows = [{"sentence": "large"}] * 99 + [{"sentence": "small"}]
     train, dev = project_data._split_groups(rows, ("sentence",), 2026)
-    assert train and len(dev) >= 5
+    assert train and len(dev) >= 10
     assert {rows[i]["sentence"] for i in train}.isdisjoint(rows[i]["sentence"] for i in dev)
 
 
@@ -109,3 +109,30 @@ def test_regression_metrics_and_degenerate_cases():
     assert result["spearmanr"] == pytest.approx(-1)
     assert project_data.compute_metrics("stsb", prediction([[1], [1]], [0, 1])) == {"pearson": 0.0, "spearmanr": 0.0}
     assert project_data.compute_metrics("stsb", prediction([[1]], [1])) == {"pearson": 0.0, "spearmanr": 0.0}
+
+
+@pytest.mark.parametrize('task', ['sst2','mrpc','cola','stsb'])
+def test_final_text_never_enters_fit_or_internal_dev(monkeypatch,tmp_path,task):
+    raw=make_data(task)
+    monkeypatch.setattr(project_data,'load_dataset',lambda *a,**k:raw)
+    fit,dev,final,meta=project_data.prepare_data(task,Tokenizer(),2026,tmp_path,128,'revision')
+    assert not ({0,1,2} & set(fit['idx']+dev['idx']))
+    assert final['idx']==[100,101]
+    body=json.loads((tmp_path/'sample_manifest.json').read_text(encoding='utf-8'))
+    assert body['overlap_removal']['sample_ids']==[0,1,2]
+    assert body['final'][0]['idx']==100
+    assert meta['counts']['train']+meta['counts']['dev']==37
+
+
+def test_internal_dev_reserves_ten_percent():
+    rows=[{'sentence':f'unique {i}'} for i in range(100)]
+    fit,dev=project_data._split_groups(rows,('sentence',),2026)
+    assert (len(fit),len(dev))==(90,10)
+
+
+@pytest.mark.parametrize('task',['sst2','mrpc','cola','stsb'])
+@pytest.mark.parametrize('bad',[float('nan'),float('inf'),float('-inf')])
+def test_invalid_logits_fail_before_checkpoint_selection(task,bad):
+    values=[[0,bad],[2,0]] if task!='stsb' else [[bad],[1]]
+    with pytest.raises(ValueError,match='finite'):
+        project_data.compute_metrics(task,prediction(values,[1,0]))

@@ -10,6 +10,7 @@ import numpy as np
 from datasets import load_dataset
 from sklearn.model_selection import StratifiedGroupKFold
 from sklearn.metrics import accuracy_score, f1_score
+from src.project_data import finite_predictions
 
 
 DATASETS = {
@@ -62,7 +63,7 @@ def _grouped_stratified_split(rows, seed):
 def prepare_data(dataset, model_id, tokenizer, output_dir, split_seed=2026, max_length=128):
     if dataset not in DATASETS:
         raise ValueError(f"Unknown dataset: {dataset}")
-    if model_id in ("vinai/phobert-base", "vinai/phobert-base-v2"):
+    if model_id == "vinai/phobert-base":
         from pyvi import ViTokenizer
         segment = ViTokenizer.tokenize
         preprocessor = {"name": "pyvi.ViTokenizer.tokenize", "version": version("pyvi")}
@@ -148,9 +149,7 @@ def prepare_data(dataset, model_id, tokenizer, output_dir, split_seed=2026, max_
 
 
 def compute_metrics(eval_prediction):
-    predictions = eval_prediction.predictions
-    if isinstance(predictions, tuple):
-        predictions = predictions[0]
+    predictions,labels=finite_predictions(eval_prediction)
     predicted = np.argmax(predictions, axis=-1)
-    return {"accuracy": float(accuracy_score(eval_prediction.label_ids, predicted)),
-            "macro_f1": float(f1_score(eval_prediction.label_ids, predicted, average="macro", zero_division=0))}
+    return {"accuracy": float(accuracy_score(labels, predicted)),
+            "macro_f1": float(f1_score(labels, predicted, average="macro", zero_division=0))}

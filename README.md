@@ -5,9 +5,11 @@
 | Phần | Backbone | Dataset | Thiết lập so sánh |
 | --- | --- | --- | --- |
 | Reproduce | RoBERTa-base | SST-2, MRPC, STS-B, CoLA | LoRA và MELoRA trên từng task |
-| Mở rộng | PhoBERT base, PhoBERT base v2, XLM-R base | UIT-VSFC và `anotherpolarbear/vietnamese-sentiment-analysis` | LoRA và MELoRA trên từng cặp backbone–dataset |
+| Mở rộng | PhoBERT base, XLM-R base | UIT-VSFC và `anotherpolarbear/vietnamese-sentiment-analysis` | LoRA và MELoRA trên từng cặp backbone–dataset |
 
 Trong từng cặp so sánh, giữ nhất quán dữ liệu, split, tokenizer, seed và ngân sách huấn luyện. Training chọn checkpoint bằng tập development; đánh giá final là bước riêng sau khi khóa cấu hình.
+
+**Thứ tự:** hoàn thành và xem bảng kết quả bốn task GLUE trước, sau đó mới chạy hai dataset tiếng Việt. Đây là adapted reproduction: tách internal-dev10% theo nhóm văn bản, dùng3seeds, MELoRA n2 cố định và head LR bằng0,5 lần adapter LR. Không gọi là exact reproduction hay gán best-n của paper cho cấu hình n2.
 
 ## Method Overview
 
@@ -23,10 +25,12 @@ Trong cấu hình so sánh ban đầu, LoRA có rank `R=8`; MELoRA có `n=2` blo
 | `src/project_data.py` | Đọc GLUE, chia fit/internal-dev theo nhóm văn bản, tạo manifest và tính metric |
 | `src/project_train.py` | Runner chung cho LoRA/MELoRA; chọn checkpoint theo internal-dev |
 | `src/project_evaluate.py` | Đánh giá checkpoint đã chọn trên official validation, tách khỏi training |
+| `src/project_artifacts.py` | Khóa hash config/adapter/selection, kiểm tra trước khi truy cập dữ liệu đánh giá cuối |
 | `src/run_glue_lora.py` | Runner dựa trên source tác giả, được dùng bởi launcher smoke |
 | `extended_benmark/` | Chuẩn bị dữ liệu, huấn luyện và đánh giá cuối cho các thí nghiệm tiếng Việt |
 | `scripts/setup_glue.sh` | Cài dependencies và fork PEFT vào môi trường hiện tại |
 | `scripts/run_main.sh` | Chạy một task và một phương pháp với runner của dự án |
+| `scripts/run_glue_suite.sh` | Chạy tuần tự8pilot hoặc24main run theo protocol GLUE đã chốt |
 | `scripts/run_extended.sh` | Chạy một cặp backbone–dataset tiếng Việt và một phương pháp |
 | `scripts/run_glue.sh` | Smoke test runner gốc, không dùng làm kết quả main |
 | `scripts/requirements-glue.txt` | Các dependency trực tiếp được pin cho pipeline |
@@ -63,10 +67,12 @@ Nếu môi trường cấp nhiều GPU, chọn một GPU cho từng run bằng `
 ### 2. Kiểm tra trước khi training
 
 ```bash
-python -m pytest tests/test_upstream_melora_cpu.py tests/test_checkpoint_cpu.py tests/test_project_data.py tests/test_project_evaluate.py tests/test_vietnam_data.py tests/test_vietnam_evaluate.py -q
+python -m pytest -q
 ```
 
 Các kiểm tra bao gồm forward/gradient block-diagonal, trường hợp một block tương đương LoRA, cập nhật classifier, lưu/nạp checkpoint và split/metric. Giữ smoke và pilot giới hạn trước khi chạy GPU dài.
+
+`pytest.ini` chỉ thu test của project và chọn đúng fork PEFT. Kiểm tra bổ sung bao gồm loại overlap, chặn NaN/Inf và từ chối weights/config/selection đã thay đổi. Các phép đo GPU vẫn cần chạy trên phần cứng mục tiêu.
 
 ### 3. Chạy thử LoRA và MELoRA
 
@@ -103,6 +109,36 @@ Training seed mặc định là `42`; split seed mặc định là `2026` và kh
 
 `scripts/run_glue.sh` là đường kiểm tra riêng của runner gốc; nó không tạo internal-dev và không áp dụng protocol main. Các script PhoBERT cũ trong ví dụ upstream không thuộc pipeline hiện tại.
 
+### 4a. Protocol main đã chốt và pilot trên GPU
+
+| Task | Epochs mặc định | LR adapter | Effective batch | Max length |
+| --- | ---: | ---: | ---: | ---: |
+| SST-2 | 60 | 5e-4 | 128 | 256 |
+| MRPC | 30 | 4e-4 | 128 | 256 |
+| STS-B | 40 | 4e-4 | 128 | 256 |
+| CoLA | 80 | 4e-4 | 64 | 256 |
+
+Main dùng FP16, microbatch8, accumulation16hoặc8 và seeds42/43/44. LoRA r8 và MELoRA n2/mini-rank8, cùng alpha16, query/value, cùng adapter count. Chọn checkpoint theo internal-dev metric từng task. Runner chỉ giữ tối đa2checkpoint để giới hạn dung lượng. `--epochs`, batch/accumulation, length và LR vẫn có thể ghi đè; ghi rõ mọi thay đổi khi báo cáo. `--precision fp32` phục vụ CPU smoke hoặc một protocol FP32 được công bố riêng, không tự chuyển từ FP16 sang FP32.
+
+Chạy8pilot100steps trên đúng GPU, xem `resolved_config.json` từng run để đọc `runtime.training_seconds`, peak allocated/reserved bytes và throughput trong training metrics:
+
+```bash
+export CUDA_VISIBLE_DEVICES=0
+# Đặt cache trên SSD còn trống nếu chạy máy4090; tránh ổ / gần đầy.
+export HF_HOME=/mnt/F/melora-work/huggingface
+bash scripts/run_glue_suite.sh pilot
+```
+
+Chưa có timing RTX4090 nên không cam kết đủ24run trong1–2ngày. Sau khi xem pilot và chốt ngân sách mới chạy:
+
+```bash
+bash scripts/run_glue_suite.sh main
+```
+
+Hai phase dùng đường dẫn khác nhau dưới `outputs/glue/{pilot,main}/`. Không ghi đè/resume run đã tồn tại; run bị ngắt cần thư mục output mới, hoặc chỉ chạy lại job chưa hoàn thành bằng `run_main.sh`. Có thể đặt `OUTPUT_ROOT` để đổi root. Script main không tự chấm official validation và không tự chạy tiếng Việt. Hoàn thành cả24run trước khi đánh giá cuối; không dùng pilot làm kết quả main. Không có budget gate tự động: phải xem và quyết định từ pilot trước lệnh main.
+
+GLUE loại train trùng official validation theo Unicode NFC/khoảng trắng trước khi chia internal-dev10%; cặp câu đảo thứ tự được xem là cùng nhóm khi audit. Văn bản model và official validation giữ nguyên. Manifest ghi train/dev/final IDs, group hashes và dòng bị loại. Split theo nhóm nên tỷ lệ dev xấp xỉ10%, không nhất thiết đúng tuyệt đối hoặc phân tầng nhãn. Chưa tự loại duplicate nội bộ/conflicting labels; các bản ghi cùng input ở cùng một phía để tránh leakage. Counts thực dùng lấy từ manifest, không dùng số của phiên bản pipeline cũ.
+
 ### 5. Mở rộng tiếng Việt
 
 Ví dụ kiểm tra ngắn UIT-VSFC với PhoBERT-base và MELoRA; thay `--method lora` để chạy đối chứng trong thư mục khác:
@@ -119,7 +155,6 @@ Chọn `--dataset vsfc` hoặc `review`, và model trong bảng:
 | `--model` | Backbone | `--model-revision` |
 | --- | --- | --- |
 | `phobert-base` | `vinai/phobert-base` | `01daacda68afe13d83023d16ec647239e344a1e6` |
-| `phobert-base-v2` | `vinai/phobert-base-v2` | `86cd7fd4c148980922ac11a2cf5e257f2ba639e1` |
 | `xlm-roberta-base` | `FacebookAI/xlm-roberta-base` | `e73636d4f797dec63c3081bb6ed5c7b0bb3f2089` |
 
 UIT-VSFC dùng split train/validation/test gốc. Dataset `review` dùng nhãn 1–5 ánh xạ sang 0–4 và chia 10% train theo nhóm văn bản, phân tầng xấp xỉ; các bản ghi train trùng test sau chuẩn hóa Unicode NFC và khoảng trắng được loại trước khi chia. Manifest lưu hash, sample ID, mapping và bản ghi bị loại; việc kiểm tra trùng có xem đầu vào test nhưng không dùng nhãn test để chọn model.
@@ -132,6 +167,8 @@ python -m extended_benmark.evaluate --run-dir outputs/runs/RUN_ID
 
 Evaluator lưu `test_eval/metrics.json` và `test_eval/predictions.jsonl`; không dùng test để điều chỉnh hyperparameter.
 
+Stage2 cũng hỗ trợ `--precision {fp16,fp32}`, mặc định FP16; công bố precision và budget thực dùng. Hai backbone chính xác là `FacebookAI/xlm-roberta-base` và `vinai/phobert-base`. Không chạy stage2 trước khi hoàn thành/xem stage1.
+
 ### 6. Output và đánh giá cuối GLUE
 
 Runner lưu trong `--output-dir`: `resolved_config.json`, `sample_manifest.json`, `checkpoints/`, `selection.json` và `best_adapter/` gồm adapter và classifier đã chọn. Đường dẫn run là duy nhất; không ghi đè run cũ.
@@ -142,7 +179,9 @@ Chỉ sau khi khóa protocol và checkpoint, đánh giá **official validation**
 python -m src.project_evaluate --run-dir outputs/runs/RUN_ID
 ```
 
-Kết quả nằm trong `final_eval/metrics.json` và `final_eval/predictions.jsonl`; evaluator không ghi đè thư mục `final_eval` đã tồn tại. Official validation không phải hidden test. Đường evaluation này đã được kiểm tra bằng fixture, chưa chạy trên validation thật.
+Kết quả nằm trong `final_eval/metrics.json` và `final_eval/predictions.jsonl`; evaluator không ghi đè thư mục `final_eval` đã tồn tại. Cả hai evaluator dùng thư mục tạm trong run rồi chỉ công bố thư mục kết quả khi hoàn tất. Nếu download, prediction hoặc kiểm tra logits lỗi, dữ liệu tạm được dọn để có thể thử lại; kết quả đã hoàn tất được giữ nguyên. Official validation không phải hidden test. Đường evaluation này đã được kiểm tra bằng fixture, chưa chạy trên validation thật.
+
+`selection.json` bây giờ khóa nội dung resolved config, tất cả file trong `best_adapter` và thông tin metric/global step. Trước khi tải/tokenize final/test, cả hai evaluator kiểm tra hash, phương pháp LoRA/MELoRA và backbone. Điểm final lưu `selection_sha256` để truy vết. Nếu copy nhầm adapter, sửa config/selection hoặc thêm weights khác thì evaluation dừng. Run cũ thiếu provenance mới bị từ chối: chạy lại training theo protocol mới, không tự tạo selection để hợp thức hóa artifact chưa xác minh. Hash phát hiện thay đổi ngoài ý muốn, không phải chữ ký chống sửa có chủ đích. Sau seal không chỉnh config hoặc weights.
 
 ## Nguồn chính
 

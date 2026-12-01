@@ -13,14 +13,17 @@ from transformers import RobertaConfig, RobertaForSequenceClassification, Traini
 from extended_benmark import evaluate
 from extended_benmark.data import DATASETS
 from src.project_train import make_adapter_config
+from src.project_artifacts import seal_selection
 
 
 @pytest.mark.parametrize("method", ["lora", "melora"])
-def test_evaluate_selected_adapter_and_predictions(monkeypatch, tmp_path, method):
+@pytest.mark.parametrize('fail_first',[False,True])
+def test_evaluate_selected_adapter_and_predictions(monkeypatch, tmp_path, method,fail_first):
     torch.manual_seed(42)
     backbone = RobertaForSequenceClassification(RobertaConfig(
         vocab_size=101, hidden_size=16, num_hidden_layers=1, num_attention_heads=2,
         intermediate_size=32, max_position_embeddings=32, num_labels=3,
+        _name_or_path=evaluate.MODELS['xlm-roberta-base'],
     ))
     adapter = get_peft_model(copy.deepcopy(backbone), make_adapter_config(method))
     with torch.no_grad():
@@ -35,19 +38,28 @@ def test_evaluate_selected_adapter_and_predictions(monkeypatch, tmp_path, method
         expected = adapter(input_ids=torch.tensor(rows["input_ids"]),
                            attention_mask=torch.tensor(rows["attention_mask"])).logits.argmax(-1).tolist()
     adapter.save_pretrained(tmp_path / "best_adapter")
-    (tmp_path / "selection.json").write_text("{}", encoding="utf-8")
     config = {"model": "xlm-roberta-base", "model_id": evaluate.MODELS["xlm-roberta-base"],
+              'method':method,'primary_metric':'macro_f1','global_step':1,
               "dataset": "vsfc", "dataset_spec": DATASETS["vsfc"], "seed": 42,
               "model_revision": "test", "split_seed": 2026, "max_length": 128,
               "data": {"manifest_hash": "fixture"}}
     (tmp_path / "resolved_config.json").write_text(json.dumps(config), encoding="utf-8")
+    seal_selection(tmp_path,{'best_metric':.5,'metric':'macro_f1','global_step':1})
     monkeypatch.setattr(evaluate.AutoTokenizer, "from_pretrained", lambda *a, **k: None)
     monkeypatch.setattr(evaluate.AutoModelForSequenceClassification, "from_pretrained",
                         lambda *a, **k: copy.deepcopy(backbone))
-    monkeypatch.setattr(evaluate, "prepare_data", lambda *a, **k: (None, None, rows, {"manifest_hash": "fixture"}))
+    attempts=[]
+    def prepare(*a,**k):
+        attempts.append(1)
+        if fail_first and len(attempts)==1: raise RuntimeError('Transient data failure')
+        return None,None,rows,{'manifest_hash':'fixture'}
+    monkeypatch.setattr(evaluate,'prepare_data',prepare)
     monkeypatch.setattr(evaluate, "DataCollatorWithPadding", lambda tokenizer: default_data_collator)
     monkeypatch.setattr(evaluate, "TrainingArguments", lambda **kw: TrainingArguments(no_cuda=True, **kw))
     monkeypatch.setattr(sys, "argv", ["evaluate", "--run-dir", str(tmp_path)])
+    if fail_first:
+        with pytest.raises(RuntimeError,match='Transient'): evaluate.main()
+        assert not (tmp_path/'test_eval').exists()
     evaluate.main()
     output = tmp_path / "test_eval"
     records = [json.loads(line) for line in (output / "predictions.jsonl").read_text().splitlines()]
@@ -56,3 +68,6 @@ def test_evaluate_selected_adapter_and_predictions(monkeypatch, tmp_path, method
     assert [record["prediction"] for record in records] == expected
     metrics = json.loads((output / "metrics.json").read_text())
     assert metrics["accuracy"] == pytest.approx(np.mean(np.array(expected) == rows["label"]))
+    before=(output/'predictions.jsonl').read_bytes()
+    with pytest.raises(FileExistsError): evaluate.main()
+    assert (output/'predictions.jsonl').read_bytes()==before
