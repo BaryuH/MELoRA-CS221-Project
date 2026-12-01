@@ -5,9 +5,9 @@
 | Phần | Backbone | Dataset | Thiết lập so sánh |
 | --- | --- | --- | --- |
 | Reproduce | RoBERTa-base | SST-2, MRPC, STS-B, CoLA | LoRA và MELoRA trên từng task |
-| Mở rộng | PhoBERT base, PhoBERT base v2, XLM-R base | Hai dataset tiếng Việt | LoRA và MELoRA trên từng cặp backbone–dataset |
+| Mở rộng | PhoBERT base, PhoBERT base v2, XLM-R base | UIT-VSFC và `anotherpolarbear/vietnamese-sentiment-analysis` | LoRA và MELoRA trên từng cặp backbone–dataset |
 
-Trong từng cặp so sánh, giữ nhất quán dữ liệu, split, tokenizer, seed và ngân sách huấn luyện. Tên hai dataset tiếng Việt chưa được xác định. Pipeline hiện tại mới hỗ trợ RoBERTa-base và bốn task GLUE; phần mở rộng tiếng Việt chưa được triển khai hoặc kiểm tra.
+Trong từng cặp so sánh, giữ nhất quán dữ liệu, split, tokenizer, seed và ngân sách huấn luyện. Training chọn checkpoint bằng tập development; đánh giá final là bước riêng sau khi khóa cấu hình.
 
 ## Method Overview
 
@@ -24,8 +24,10 @@ Trong cấu hình so sánh ban đầu, LoRA có rank `R=8`; MELoRA có `n=2` blo
 | `src/project_train.py` | Runner chung cho LoRA/MELoRA; chọn checkpoint theo internal-dev |
 | `src/project_evaluate.py` | Đánh giá checkpoint đã chọn trên official validation, tách khỏi training |
 | `src/run_glue_lora.py` | Runner dựa trên source tác giả, được dùng bởi launcher smoke |
+| `extended_benmark/` | Chuẩn bị dữ liệu, huấn luyện và đánh giá cuối cho các thí nghiệm tiếng Việt |
 | `scripts/setup_glue.sh` | Cài dependencies và fork PEFT vào môi trường hiện tại |
 | `scripts/run_main.sh` | Chạy một task và một phương pháp với runner của dự án |
+| `scripts/run_extended.sh` | Chạy một cặp backbone–dataset tiếng Việt và một phương pháp |
 | `scripts/run_glue.sh` | Smoke test runner gốc, không dùng làm kết quả main |
 | `scripts/requirements-glue.txt` | Các dependency trực tiếp được pin cho pipeline |
 | `environments.txt` | Snapshot package từ môi trường Windows CUDA 12.4 đã thử |
@@ -57,14 +59,14 @@ python -c "import torch; print(torch.__version__, torch.version.cuda, torch.cuda
 ### 2. Kiểm tra trước khi training
 
 ```bash
-python -m pytest tests/test_upstream_melora_cpu.py tests/test_checkpoint_cpu.py tests/test_project_data.py tests/test_project_evaluate.py -q
+python -m pytest tests/test_upstream_melora_cpu.py tests/test_checkpoint_cpu.py tests/test_project_data.py tests/test_project_evaluate.py tests/test_vietnam_data.py -q
 ```
 
 Các kiểm tra bao gồm forward/gradient block-diagonal, trường hợp một block tương đương LoRA, cập nhật classifier, lưu/nạp checkpoint và split/metric. Giữ smoke và pilot giới hạn trước khi chạy GPU dài.
 
 ### 3. Chạy thử LoRA và MELoRA
 
-Mỗi lệnh dưới đây chạy **một optimization step** trên MRPC và internal-dev, với hai thư mục output khác nhau. Đây là smoke test, không phải điểm benchmark. Đường MELoRA/MRPC đã smoke trước refactor; lệnh LoRA/MRPC chưa chạy thực tế. Thay tên thư mục nếu đã tồn tại: runner từ chối ghi đè.
+Mỗi lệnh dưới đây chạy **một optimization step** trên MRPC và internal-dev, với hai thư mục output khác nhau. Đây là smoke test, không phải điểm benchmark. Thay tên thư mục nếu đã tồn tại: runner từ chối ghi đè.
 
 ```bash
 bash scripts/run_main.sh --task mrpc --method lora \
@@ -95,9 +97,38 @@ Training seed mặc định là `42`; split seed mặc định là `2026` và kh
 
 Đổi `--task` và `--method {lora,melora}` trong lệnh trên; giữ cùng model/data revisions, seed, split và ngân sách giữa hai phương pháp khi so sánh. Các tùy chọn `--epochs`, `--batch-size`, `--gradient-accumulation-steps`, `--max-length` và `--learning-rate` được liệt kê đầy đủ qua `python -m src.project_train --help`. `--max-steps` ghi đè số epoch; bỏ cờ này chỉ sau khi đã chọn ngân sách từ pilot.
 
-`scripts/run_glue.sh` là đường kiểm tra riêng của runner gốc; nó không tạo internal-dev và không áp dụng protocol main. Không dùng các script PhoBERT, VietMed hay LLaMA trong ví dụ tham khảo: chúng không thuộc pipeline hiện tại.
+`scripts/run_glue.sh` là đường kiểm tra riêng của runner gốc; nó không tạo internal-dev và không áp dụng protocol main. Các script PhoBERT cũ trong ví dụ upstream không thuộc pipeline hiện tại.
 
-### 5. Output và đánh giá cuối
+### 5. Mở rộng tiếng Việt
+
+Ví dụ kiểm tra ngắn UIT-VSFC với PhoBERT-base và MELoRA; thay `--method lora` để chạy đối chứng trong thư mục khác:
+
+```bash
+bash scripts/run_extended.sh --dataset vsfc --model phobert-base --method melora \
+  --model-revision 01daacda68afe13d83023d16ec647239e344a1e6 \
+  --output-dir outputs/runs/vsfc-phobert-melora-smoke \
+  --seed 42 --epochs 0.05 --batch-size 4 --gradient-accumulation-steps 8
+```
+
+Chọn `--dataset vsfc` hoặc `review`, và model trong bảng:
+
+| `--model` | Backbone | `--model-revision` |
+| --- | --- | --- |
+| `phobert-base` | `vinai/phobert-base` | `01daacda68afe13d83023d16ec647239e344a1e6` |
+| `phobert-base-v2` | `vinai/phobert-base-v2` | `86cd7fd4c148980922ac11a2cf5e257f2ba639e1` |
+| `xlm-roberta-base` | `FacebookAI/xlm-roberta-base` | `e73636d4f797dec63c3081bb6ed5c7b0bb3f2089` |
+
+UIT-VSFC dùng split train/validation/test gốc. Dataset `review` dùng nhãn 1–5 ánh xạ sang 0–4 và chia 10% train theo nhóm văn bản, phân tầng xấp xỉ; các bản ghi train trùng test sau chuẩn hóa Unicode NFC và khoảng trắng được loại trước khi chia. Manifest lưu hash, sample ID, mapping và bản ghi bị loại; việc kiểm tra trùng có xem đầu vào test nhưng không dùng nhãn test để chọn model.
+
+PhoBERT dùng `pyvi==0.1.1` để tách từ; đây là lựa chọn khác VnCoreNLP trong hướng dẫn PhoBERT và cần ghi khi báo cáo. XLM-R dùng văn bản gốc. Hai phương pháp trong một cặp phải dùng cùng preprocessing. Chọn checkpoint bằng macro-F1 trên dev, báo thêm accuracy. Sau khi khóa cấu hình và checkpoint mới đánh giá test:
+
+```bash
+python -m extended_benmark.evaluate --run-dir outputs/runs/RUN_ID
+```
+
+Evaluator lưu `test_eval/metrics.json` và `test_eval/predictions.jsonl`; không dùng test để điều chỉnh hyperparameter.
+
+### 6. Output và đánh giá cuối GLUE
 
 Runner lưu trong `--output-dir`: `resolved_config.json`, `sample_manifest.json`, `checkpoints/`, `selection.json` và `best_adapter/` gồm adapter và classifier đã chọn. Đường dẫn run là duy nhất; không ghi đè run cũ.
 
