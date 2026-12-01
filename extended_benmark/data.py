@@ -76,8 +76,6 @@ def prepare_data(dataset, model_id, tokenizer, output_dir, split_seed=2026, max_
 
     spec = DATASETS[dataset]
     kwargs = {"revision": spec["revision"]}
-    if dataset == "vsfc":
-        kwargs["trust_remote_code"] = True
     raw = load_dataset(spec["id"], **kwargs)
     text_key, label_key = ("sentence", "sentiment") if dataset == "vsfc" else ("comment", "label")
     split_names = ["train", "validation", "test"] if dataset == "vsfc" else ["train", "test"]

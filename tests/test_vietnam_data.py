@@ -62,7 +62,7 @@ def test_invalid_labels_rejected(monkeypatch, tmp_path, dataset, bad):
 
 
 def test_vsfc_official_splits_and_raw_xlmr(monkeypatch, tmp_path):
-    monkeypatch.setattr(data, "load_dataset", lambda *args, **kwargs: vsfc())
+    monkeypatch.setattr(data, "load_dataset", lambda dataset_id, *, revision: vsfc())
     tokenizer = Tokenizer()
     train, dev, test, meta = data.prepare_data("vsfc", "FacebookAI/xlm-roberta-base", tokenizer, tmp_path)
     assert [len(train), len(dev), len(test)] == [6, 6, 6]
