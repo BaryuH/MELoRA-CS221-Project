@@ -1,0 +1,130 @@
+# MELoRA Reproduction trên GLUE
+
+Đồ án cuối kỳ NLP tìm hiểu và đánh giá **LoRA** và **MELoRA** trên SST-2, MRPC, STS-B và CoLA.
+
+## Method Overview
+
+LoRA đóng băng trọng số pretrained $W$ và học cập nhật hạng thấp $\Delta W = BA$. MELoRA chia các chiều đặc trưng thành nhiều block và học một mini-LoRA trên mỗi block; các cập nhật tạo thành ma trận block diagonal, không phải trung bình dự đoán của nhiều model. Xem [Figure 1–2 trong paper](https://aclanthology.org/2024.acl-long.168.pdf) để đối chiếu.
+
+Trong cấu hình so sánh ban đầu, LoRA có rank `R=8`; MELoRA có `n=2` block, mỗi block rank `k=8`. Hai cấu hình có cùng số tham số adapter, nhưng giới hạn rank của MELoRA là `n × k = 16`, không đảm bảo rank thực tế bằng 16. Cả hai gắn adapter vào `query` và `value` của RoBERTa.
+
+## Cấu trúc chính
+
+| Đường dẫn | Mục đích |
+| --- | --- |
+| `src/peft-0.5.0/` | Fork PEFT của tác giả có MELoRA; cài editable khi setup |
+| `src/project_data.py` | Đọc GLUE, chia fit/internal-dev theo nhóm văn bản, tạo manifest và tính metric |
+| `src/project_train.py` | Runner chung cho LoRA/MELoRA; chọn checkpoint theo internal-dev |
+| `src/project_evaluate.py` | Đánh giá checkpoint đã chọn trên official validation, tách khỏi training |
+| `src/run_glue_lora.py` | Runner dựa trên source tác giả, được dùng bởi launcher smoke |
+| `scripts/setup_glue.sh` | Cài dependencies và fork PEFT vào môi trường hiện tại |
+| `scripts/run_main.sh` | Chạy một task và một phương pháp với runner của dự án |
+| `scripts/run_glue.sh` | Smoke test runner gốc, không dùng làm kết quả main |
+| `scripts/requirements-glue.txt` | Các dependency trực tiếp được pin cho pipeline |
+| `environments.txt` | Snapshot package từ môi trường Windows CUDA 12.4 đã thử |
+| `tests/` | Kiểm tra adapter, checkpoint, dữ liệu và evaluation |
+| `notebooks/kaggle_t4_probe.ipynb` | Kiểm tra phần cứng và phép toán CUDA trên Kaggle T4 |
+| `outputs/` | Manifest, checkpoint và kết quả cục bộ; không đưa vào Git |
+
+## USAGE — Hướng dẫn chạy
+
+### 1. Cài đặt môi trường
+
+Chạy từ thư mục gốc repository; cần Bash và Python 3.10. Dưới đây là cấu hình **CUDA 12.4** đã smoke trên Windows với RTX 4060. PyTorch 2.4.1 khác với 2.0.1 trong hướng dẫn gốc của tác giả; chọn wheel phù hợp driver và hệ điều hành.
+
+```bash
+conda create -n MELoRA python=3.10
+conda activate MELoRA
+python -m pip install torch==2.4.1 --index-url https://download.pytorch.org/whl/cu124
+bash scripts/setup_glue.sh
+```
+
+`setup_glue.sh` cài `scripts/requirements-glue.txt`, cài editable `src/peft-0.5.0/` và chạy `pip check`. Nó cũng chấp nhận PyTorch 2.0.1 cho stack lịch sử. `environments.txt` ghi lại môi trường Windows CUDA đã quan sát; chưa kiểm tra dựng mới hoàn toàn chỉ từ file này, và không mặc định tương thích Kaggle/Linux.
+
+Lần đầu tải model và GLUE từ Hugging Face cần kết nối internet. Dịch vụ có thể trả HTTP 429 khi giới hạn lượt truy cập. Nếu dùng GPU, kiểm tra PyTorch thấy đúng thiết bị:
+
+```bash
+python -c "import torch; print(torch.__version__, torch.version.cuda, torch.cuda.is_available())"
+```
+
+### 2. Kiểm tra trước khi training
+
+```bash
+python -m pytest tests/test_upstream_melora_cpu.py tests/test_checkpoint_cpu.py tests/test_project_data.py tests/test_project_evaluate.py -q
+```
+
+Các kiểm tra bao gồm forward/gradient block-diagonal, trường hợp một block tương đương LoRA, cập nhật classifier, lưu/nạp checkpoint và split/metric. Giữ smoke và pilot giới hạn trước khi chạy GPU dài.
+
+### 3. Chạy thử LoRA và MELoRA
+
+Mỗi lệnh dưới đây chạy **một optimization step** trên MRPC và internal-dev, với hai thư mục output khác nhau. Đây là smoke test, không phải điểm benchmark. Đường MELoRA/MRPC đã smoke trước refactor; lệnh LoRA/MRPC chưa chạy thực tế. Thay tên thư mục nếu đã tồn tại: runner từ chối ghi đè.
+
+```bash
+bash scripts/run_main.sh --task mrpc --method lora \
+  --output-dir outputs/runs/mrpc-lora-smoke \
+  --model-revision e2da8e2f811d1448a5b465c236feacd80ffbac7b \
+  --dataset-revision bcdcba79d07bc864c1c254ccfcedcce55bcc9a8c \
+  --seed 42 --max-steps 1 --batch-size 8 \
+  --gradient-accumulation-steps 1 --max-length 32
+
+bash scripts/run_main.sh --task mrpc --method melora \
+  --output-dir outputs/runs/mrpc-melora-smoke \
+  --model-revision e2da8e2f811d1448a5b465c236feacd80ffbac7b \
+  --dataset-revision bcdcba79d07bc864c1c254ccfcedcce55bcc9a8c \
+  --seed 42 --max-steps 1 --batch-size 8 \
+  --gradient-accumulation-steps 1 --max-length 32
+```
+
+Training seed mặc định là `42`; split seed mặc định là `2026` và không đổi theo training seed. Cố định seed hỗ trợ tái lập nhưng không đảm bảo kết quả GPU bit-identical trên mọi môi trường. Runner không yêu cầu W&B.
+
+### 4. Chọn task và tùy chỉnh
+
+| `--task` | Bài toán | Metric chọn checkpoint trên internal-dev |
+| --- | --- | --- |
+| `sst2` | Phân loại cảm xúc | Accuracy |
+| `mrpc` | Nhận diện cặp câu diễn đạt tương đương | Accuracy; báo thêm F1 |
+| `stsb` | Hồi quy độ tương đồng ngữ nghĩa | Pearson; báo thêm Spearman |
+| `cola` | Phân loại tính chấp nhận ngữ pháp | Matthews correlation |
+
+Đổi `--task` và `--method {lora,melora}` trong lệnh trên; giữ cùng model/data revisions, seed, split và ngân sách giữa hai phương pháp khi so sánh. Các tùy chọn `--epochs`, `--batch-size`, `--gradient-accumulation-steps`, `--max-length` và `--learning-rate` được liệt kê đầy đủ qua `python -m src.project_train --help`. `--max-steps` ghi đè số epoch; bỏ cờ này chỉ sau khi đã chọn ngân sách từ pilot.
+
+`scripts/run_glue.sh` là đường kiểm tra riêng của runner gốc; nó không tạo internal-dev và không áp dụng protocol main. Không dùng các script PhoBERT, VietMed hay LLaMA trong ví dụ tham khảo: chúng không thuộc pipeline hiện tại.
+
+### 5. Output và đánh giá cuối
+
+Runner lưu trong `--output-dir`: `resolved_config.json`, `sample_manifest.json`, `checkpoints/`, `selection.json` và `best_adapter/` gồm adapter và classifier đã chọn. Đường dẫn run là duy nhất; không ghi đè run cũ.
+
+Chỉ sau khi khóa protocol và checkpoint, đánh giá **official validation** bằng lệnh sau; không dùng tập này để chọn hyperparameter:
+
+```bash
+python -m src.project_evaluate --run-dir outputs/runs/RUN_ID
+```
+
+Kết quả nằm trong `final_eval/metrics.json` và `final_eval/predictions.jsonl`; evaluator không ghi đè thư mục `final_eval` đã tồn tại. Official validation không phải hidden test. Đường evaluation này đã được kiểm tra bằng fixture, chưa chạy trên validation thật.
+
+## Nguồn chính
+
+- [Paper trên ACL Anthology](https://aclanthology.org/2024.acl-long.168/).
+- [PDF](https://aclanthology.org/2024.acl-long.168.pdf).
+- [Repository của tác giả](https://github.com/ChasonShi/MELoRA).
+
+Đây là repository đồ án độc lập. Khi tái sử dụng code upstream, giữ các thông tin nguồn và license tương ứng.
+
+## Citation
+
+```bibtex
+@inproceedings{ren-etal-2024-melora,
+    title = "{MEL}o{RA}: Mini-Ensemble Low-Rank Adapters for Parameter-Efficient Fine-Tuning",
+    author = "Ren, Pengjie and Shi, Chengshun and Wu, Shiguang and Zhang, Mengqi and Ren, Zhaochun and de Rijke, Maarten and Chen, Zhumin and Pei, Jiahuan",
+    editor = "Ku, Lun-Wei and Martins, Andre and Srikumar, Vivek",
+    booktitle = "Proceedings of the 62nd Annual Meeting of the Association for Computational Linguistics (Volume 1: Long Papers)",
+    month = aug,
+    year = "2024",
+    address = "Bangkok, Thailand",
+    publisher = "Association for Computational Linguistics",
+    url = "https://aclanthology.org/2024.acl-long.168/",
+    doi = "10.18653/v1/2024.acl-long.168",
+    pages = "3052--3064",
+    abstract = "Parameter-efficient fine-tuning (PEFT) is a popular method for tailoring pre-trained large language models (LLMs), especially as the models' scale and the diversity of tasks increase. Low-rank adaptation (LoRA) is based on the idea that the adaptation process is intrinsically low-dimensional, i.e., significant model changes can be represented with relatively few parameters. However, decreasing the rank encounters challenges with generalization errors for specific tasks when compared to full-parameter fine-tuning. We present MELoRA, a mini-ensemble low-rank adapters that uses fewer trainable parameters while maintaining a higher rank, thereby offering improved performance potential.The core idea is to freeze original pretrained weights and train a group of mini LoRAs with only a small number of parameters. This can capture a significant degree of diversity among mini LoRAs, thus promoting better generalization ability. We conduct a theoretical analysis and empirical studies on various NLP tasks. Our experimental results show that, compared to LoRA, MELoRA achieves better performance with 8 times fewer trainable parameters on natural language understanding tasks and 36 times fewer trainable parameters on instruction following tasks, which demonstrates the effectiveness of MELoRA."
+}
+```
