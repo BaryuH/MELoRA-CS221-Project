@@ -1,0 +1,11 @@
+/AGENTS.md
+/docs/
+/third_party/
+/papers/
+/outputs/
+/.tools/
+/.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+*.egg-info/
