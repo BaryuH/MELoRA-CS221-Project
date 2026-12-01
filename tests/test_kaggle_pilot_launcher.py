@@ -87,3 +87,41 @@ def test_complete_collects_once_without_resubmission(tmp_path):
     assert Path(final['output_dir']).is_dir()
     assert launcher.advance(tmp_path, invoke) == final
     assert [call[1] for call in calls] == ['push', 'status', 'output']
+
+
+def test_failed_job_collects_log_once_under_lock(tmp_path):
+    calls = []
+
+    def invoke(args):
+        calls.append(args)
+        if args[1] == 'status':
+            return Result(0, 'has status "KernelWorkerStatus.ERROR"')
+        if args[1] == 'logs':
+            with pytest.raises(launcher.Busy):
+                launcher.advance(tmp_path, lambda _: pytest.fail('lock must be held'))
+            return Result(0, 'training failed\\n')
+        return Result(0)
+
+    launcher.advance(tmp_path, invoke)
+    state = launcher.advance(tmp_path, invoke)
+    assert state['phase'] == 'FAILED_LOG_CAPTURED'
+    assert state['remote_status'] == 'ERROR'
+    assert Path(state['failure_log']).read_text() == 'training failed\\n'
+    assert launcher.advance(tmp_path, invoke) == state
+    assert [call[1] for call in calls] == ['push', 'status', 'logs']
+
+
+def test_crash_collecting_failure_log_does_not_repeat(tmp_path):
+    def invoke(args):
+        if args[1] == 'status':
+            return Result(0, 'has status "KernelWorkerStatus.ERROR"')
+        if args[1] == 'logs':
+            raise SystemExit('simulated crash during log capture')
+        return Result(0)
+
+    launcher.advance(tmp_path, invoke)
+    with pytest.raises(SystemExit):
+        launcher.advance(tmp_path, invoke)
+    state = launcher.advance(tmp_path, lambda _: pytest.fail('must not repeat capture or submit'))
+    assert state['phase'] == 'FAILED_COLLECTING_LOG'
+    assert state['remote_status'] == 'ERROR'

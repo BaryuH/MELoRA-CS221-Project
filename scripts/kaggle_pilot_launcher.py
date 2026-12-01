@@ -118,10 +118,28 @@ def advance(directory=STATE_DIR, invoke=kaggle):
             elif remote == 'COMPLETE':
                 state['phase'] = 'READY_TO_COLLECT'
             elif remote in ('ERROR', 'CANCEL_ACKNOWLEDGED', 'CANCELLED'):
-                state['phase'] = 'FAILED'
+                state['phase'] = 'FAILED_READY_TO_COLLECT'
                 state['remote_status'] = remote
             else:
                 state['remote_status'] = remote
+            save_state(directory, state)
+        if state['phase'] == 'FAILED_READY_TO_COLLECT':
+            log = directory / ('failure-' + uuid.uuid4().hex + '.log')
+            state['failure_log'] = str(log)
+            state['phase'] = 'FAILED_COLLECTING_LOG'
+            save_state(directory, state)
+            try:
+                result = invoke(['kernels', 'logs', state['kernel']])
+            except (OSError, subprocess.SubprocessError):
+                return state
+            if result.returncode == 0:
+                with log.open('x', encoding='utf-8') as f:
+                    f.write(result.stdout)
+                    f.flush()
+                    os.fsync(f.fileno())
+                state['phase'] = 'FAILED_LOG_CAPTURED'
+            else:
+                state['phase'] = 'FAILED_LOG_UNAVAILABLE'
             save_state(directory, state)
         if state['phase'] == 'READY_TO_COLLECT':
             target = directory / ('output-' + uuid.uuid4().hex)
@@ -148,7 +166,11 @@ def main():
         print(str(exc), file=sys.stderr)
         return 2
     print(json.dumps(state, indent=2))
-    return 0 if state['phase'] not in ('SUBMITTING', 'FAILED', 'COLLECTING', 'COLLECTION_FAILED') else 1
+    return 0 if state['phase'] not in (
+        'SUBMITTING', 'COLLECTING', 'COLLECTION_FAILED',
+        'FAILED_READY_TO_COLLECT', 'FAILED_COLLECTING_LOG',
+        'FAILED_LOG_CAPTURED', 'FAILED_LOG_UNAVAILABLE',
+    ) else 1
 
 
 if __name__ == '__main__':

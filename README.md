@@ -64,6 +64,8 @@ Nếu môi trường cấp nhiều GPU, chọn một GPU cho từng run bằng `
 
 Pilot Kaggle cần CLI và credential cục bộ đã cấu hình, internet trên Kaggle và quota GPU. Từ Windows, chạy `.tools/MELoRA/python.exe scripts/kaggle_pilot_launcher.py`: lần đầu tạo một kernel private và gửi pilot, các lần sau chỉ kiểm tra hoặc thu output. Trạng thái và khóa nằm trong `.tools/kaggle-benchmark/`. Nếu phase là `SUBMITTING` sau lỗi, không xóa state hay gửi lại: kiểm tra kernel ID trước; nếu vẫn không xác định được, dừng xử lý. `COLLECTED` chỉ có nghĩa là tải output thành công, không khẳng định pilot đạt; cần kiểm tra `pilot/status.json`, logs và checkpoints. Mỗi job vẫn phải chờ cấp GPU riêng. Pilot này chưa được kiểm chứng trên Kaggle.
 
+Nếu kernel báo lỗi, launcher lưu log một lần vào thư mục state và ghi `FAILED_LOG_CAPTURED`. `FAILED_COLLECTING_LOG` hoặc `FAILED_LOG_UNAVAILABLE` cần kiểm tra thủ công; launcher không tự thử lại hay gửi job thay thế.
+
 ### 2. Kiểm tra trước khi training
 
 ```bash
