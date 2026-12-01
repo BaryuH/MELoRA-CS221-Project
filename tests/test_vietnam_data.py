@@ -72,7 +72,7 @@ def test_vsfc_official_splits_and_raw_xlmr(monkeypatch, tmp_path):
     assert train["label"] == [0, 1, 2, 0, 1, 2]
 
 
-@pytest.mark.parametrize("model", ["vinai/phobert-base"])
+@pytest.mark.parametrize("model", ["vinai/phobert-base", "vinai/phobert-base-v2"])
 def test_phobert_segments_every_input(monkeypatch, tmp_path, model):
     import sys
     fake = SimpleNamespace(ViTokenizer=SimpleNamespace(tokenize=lambda text: "SEG:" + text))

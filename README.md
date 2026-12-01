@@ -5,7 +5,7 @@
 | Phần | Backbone | Dataset | Thiết lập so sánh |
 | --- | --- | --- | --- |
 | Reproduce | RoBERTa-base | SST-2, MRPC, STS-B, CoLA | LoRA và MELoRA trên từng task |
-| Mở rộng | PhoBERT base, XLM-R base | UIT-VSFC và `anotherpolarbear/vietnamese-sentiment-analysis` | LoRA và MELoRA trên từng cặp backbone–dataset |
+| Mở rộng | PhoBERT base, PhoBERT base v2, XLM-R base | UIT-VSFC và `anotherpolarbear/vietnamese-sentiment-analysis` | LoRA và MELoRA trên từng cặp backbone–dataset |
 
 Trong từng cặp so sánh, giữ nhất quán dữ liệu, split, tokenizer, seed và ngân sách huấn luyện. Training chọn checkpoint bằng tập development; đánh giá final là bước riêng sau khi khóa cấu hình.
 
@@ -161,6 +161,7 @@ Chọn `--dataset vsfc` hoặc `review`, và model trong bảng:
 | `--model` | Backbone | `--model-revision` |
 | --- | --- | --- |
 | `phobert-base` | `vinai/phobert-base` | `01daacda68afe13d83023d16ec647239e344a1e6` |
+| `phobert-base-v2` | `vinai/phobert-base-v2` | `86cd7fd4c148980922ac11a2cf5e257f2ba639e1` |
 | `xlm-roberta-base` | `FacebookAI/xlm-roberta-base` | `e73636d4f797dec63c3081bb6ed5c7b0bb3f2089` |
 
 UIT-VSFC dùng split train/validation/test gốc. Dataset `review` dùng nhãn 1–5 ánh xạ sang 0–4 và chia 10% train theo nhóm văn bản, phân tầng xấp xỉ; các bản ghi train trùng test sau chuẩn hóa Unicode NFC và khoảng trắng được loại trước khi chia. Manifest lưu hash, sample ID, mapping và bản ghi bị loại; việc kiểm tra trùng có xem đầu vào test nhưng không dùng nhãn test để chọn model.
@@ -173,7 +174,7 @@ python -m extended_benmark.evaluate --run-dir outputs/runs/RUN_ID
 
 Evaluator lưu `test_eval/metrics.json` và `test_eval/predictions.jsonl`; không dùng test để điều chỉnh hyperparameter.
 
-Stage2 cũng hỗ trợ `--precision {fp16,fp32}`, mặc định FP16; công bố precision và budget thực dùng. Hai backbone chính xác là `FacebookAI/xlm-roberta-base` và `vinai/phobert-base`. Không chạy stage2 trước khi hoàn thành/xem stage1.
+Stage2 cũng hỗ trợ `--precision {fp16,fp32}`, mặc định FP16; công bố precision và budget thực dùng. Ba backbone là `FacebookAI/xlm-roberta-base`, `vinai/phobert-base` và `vinai/phobert-base-v2`. Không chạy stage2 trước khi hoàn thành/xem stage1.
 
 ### 6. Output và đánh giá cuối GLUE
 

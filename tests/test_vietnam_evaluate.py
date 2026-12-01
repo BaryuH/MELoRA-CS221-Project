@@ -18,12 +18,13 @@ from src.project_artifacts import seal_selection
 
 @pytest.mark.parametrize("method", ["lora", "melora"])
 @pytest.mark.parametrize('fail_first',[False,True])
-def test_evaluate_selected_adapter_and_predictions(monkeypatch, tmp_path, method,fail_first):
+@pytest.mark.parametrize('model',['xlm-roberta-base','phobert-base-v2'])
+def test_evaluate_selected_adapter_and_predictions(monkeypatch, tmp_path, method,fail_first,model):
     torch.manual_seed(42)
     backbone = RobertaForSequenceClassification(RobertaConfig(
         vocab_size=101, hidden_size=16, num_hidden_layers=1, num_attention_heads=2,
         intermediate_size=32, max_position_embeddings=32, num_labels=3,
-        _name_or_path=evaluate.MODELS['xlm-roberta-base'],
+        _name_or_path=evaluate.MODELS[model],
     ))
     adapter = get_peft_model(copy.deepcopy(backbone), make_adapter_config(method))
     with torch.no_grad():
@@ -38,7 +39,7 @@ def test_evaluate_selected_adapter_and_predictions(monkeypatch, tmp_path, method
         expected = adapter(input_ids=torch.tensor(rows["input_ids"]),
                            attention_mask=torch.tensor(rows["attention_mask"])).logits.argmax(-1).tolist()
     adapter.save_pretrained(tmp_path / "best_adapter")
-    config = {"model": "xlm-roberta-base", "model_id": evaluate.MODELS["xlm-roberta-base"],
+    config = {"model": model, "model_id": evaluate.MODELS[model],
               'method':method,'primary_metric':'macro_f1','global_step':1,
               "dataset": "vsfc", "dataset_spec": DATASETS["vsfc"], "seed": 42,
               "model_revision": "test", "split_seed": 2026, "max_length": 128,

@@ -28,9 +28,9 @@ def test_cpu_smoke_can_explicitly_use_fp32_and_override_budget(monkeypatch):
     assert (args.precision,args.epochs,args.batch_size,args.gradient_accumulation_steps,args.max_length)==('fp32',1,2,1,16)
 
 
-def test_vietnamese_models_match_the_two_backbones_in_scope():
+def test_vietnamese_models_match_the_three_backbones_in_scope():
     from extended_benmark.train import MODELS
-    assert set(MODELS.values())=={'vinai/phobert-base','FacebookAI/xlm-roberta-base'}
+    assert set(MODELS.values())=={'vinai/phobert-base','vinai/phobert-base-v2','FacebookAI/xlm-roberta-base'}
 
 
 @pytest.mark.parametrize('phase,jobs',[('pilot',8),('main',24)])

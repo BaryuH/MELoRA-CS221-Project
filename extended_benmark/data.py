@@ -63,7 +63,7 @@ def _grouped_stratified_split(rows, seed):
 def prepare_data(dataset, model_id, tokenizer, output_dir, split_seed=2026, max_length=128):
     if dataset not in DATASETS:
         raise ValueError(f"Unknown dataset: {dataset}")
-    if model_id == "vinai/phobert-base":
+    if model_id in ("vinai/phobert-base", "vinai/phobert-base-v2"):
         from pyvi import ViTokenizer
         segment = ViTokenizer.tokenize
         preprocessor = {"name": "pyvi.ViTokenizer.tokenize", "version": version("pyvi")}

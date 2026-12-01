@@ -21,6 +21,7 @@ from src.project_artifacts import seal_selection
 ROOT = Path(__file__).resolve().parent.parent
 MODELS = {
     "phobert-base": "vinai/phobert-base",
+    "phobert-base-v2": "vinai/phobert-base-v2",
     "xlm-roberta-base": "FacebookAI/xlm-roberta-base",
 }
 
