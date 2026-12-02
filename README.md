@@ -40,6 +40,8 @@ Trong cấu hình so sánh ban đầu, LoRA có rank `R=8`; MELoRA có `n=2` blo
 | `notebooks/kaggle_t4_probe.ipynb` | Kiểm tra phần cứng và phép toán CUDA trên Kaggle T4 |
 | `scripts/kaggle_t4_pilot.py` | Pilot Kaggle một T4, Python 3.10/cu124, hai method và internal-dev |
 | `scripts/kaggle_pilot_launcher.py` | Điều phối pilot với khóa OS và trạng thái bền vững; không tự gửi lại submit bất định |
+| `scripts/kaggle_extended_benchmark.py` | Payload Kaggle T4 cho pilot tiếng Việt và các run 5 epoch theo backbone |
+| `scripts/kaggle_extended_launcher.py` | Nộp/theo dõi từng job tiếng Việt, giữ state và khóa chống nộp trùng |
 | `outputs/` | Manifest, checkpoint và kết quả cục bộ; không đưa vào Git |
 
 ## USAGE — Hướng dẫn chạy
@@ -176,6 +178,8 @@ python -m extended_benmark.evaluate --run-dir outputs/runs/RUN_ID
 Evaluator lưu `test_eval/metrics.json` và `test_eval/predictions.jsonl`; không dùng test để điều chỉnh hyperparameter.
 
 Stage 2 dùng mặc định `5` epochs (D023), `max_length=256` (D024 — đưa truncation về `0%` trên cả PhoBERT v1/v2 và XLM-R, đồng thời nằm trong giới hạn 256 token của PhoBERT) và `--precision {fp16,fp32}` mặc định FP16. Có thể chạy toàn bộ ma trận tiếng Việt (12 pilot hoặc 36 main run, tự động bỏ qua run đã hoàn tất) bằng `bash scripts/run_extended_suite.sh {pilot|main}`. Không chạy stage 2 trước khi hoàn thành/xem stage 1.
+
+Kaggle extended dùng pilot 12 cặp dataset–backbone–phương pháp trước main; mỗi cặp pilot chạy 8 bước với seed 42. Sau khi thu và kiểm tra pilot cùng quota, main chia theo backbone, mỗi job gồm 12 run tuần tự (2 dataset × 2 phương pháp × 3 seed). Job chỉ chọn checkpoint bằng dev, chưa chạy đánh giá test. State/khóa của launcher nằm trong `.tools/kaggle-extended-benchmark/`; không xóa state hay nộp lại khi submit chưa xác định.
 
 ### 6. Output và đánh giá cuối GLUE
 
