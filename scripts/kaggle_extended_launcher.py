@@ -1,0 +1,206 @@
+"""Submit and collect the extended benchmark without retrying uncertain pushes."""
+import argparse
+import itertools
+import json
+import math
+import os
+import re
+import subprocess
+import sys
+import uuid
+from pathlib import Path
+
+if __package__ in (None, ''):
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from scripts.kaggle_pilot_launcher import Busy, ProcessLock, save_state
+
+ROOT = Path(__file__).resolve().parent.parent
+STATE_DIR = ROOT / '.tools' / 'kaggle-extended-benchmark'
+RUNNER = ROOT / 'scripts' / 'kaggle_extended_benchmark.py'
+SOURCE_COMMIT = '3ea4934a13bfdb5d9645a8495d0a190224f55ed2'
+MODELS = ('phobert-base', 'phobert-base-v2', 'xlm-roberta-base')
+OWNER = 'huyphamnguyen'
+
+
+def kaggle(args):
+    env = os.environ.copy()
+    env['PYTHONPATH'] = str(ROOT / '.tools' / 'kaggle-cli')
+    env['KAGGLE_API_TOKEN'] = str(ROOT / '.tools' / 'kaggle-auth' / 'access_token')
+    timeout = 1800 if args[:2] == ['kernels', 'output'] else 180
+    cli = ROOT / '.tools' / 'kaggle-cli' / 'bin' / 'kaggle.exe'
+    return subprocess.run([str(cli), *args], cwd=ROOT, env=env, capture_output=True, text=True, timeout=timeout)
+
+
+def job_key(phase, model):
+    if phase == 'pilot' and model == 'all':
+        return 'pilot'
+    if phase == 'main' and model in MODELS:
+        return 'main-' + model
+    raise ValueError('Invalid phase or model')
+
+
+def load_state(directory):
+    path = directory / 'state.json'
+    return json.loads(path.read_text(encoding='utf-8')) if path.exists() else {'schema': 1, 'jobs': {}}
+
+
+def require_pilot(state, report_path):
+    if report_path is None:
+        raise ValueError('main requires --pilot-report')
+    pilot = state['jobs'].get('pilot')
+    if not pilot or pilot['status'] != 'COLLECTED':
+        raise ValueError('pilot must be successfully collected first')
+    path = Path(report_path).resolve(strict=True)
+    output = Path(pilot['output_dir']).resolve(strict=True)
+    if not path.is_file() or not path.is_relative_to(output):
+        raise ValueError('pilot report must be a file in the collected pilot output')
+    report = json.loads(path.read_text(encoding='utf-8'))
+    summary_status = json.loads((path.parent / 'status.json').read_text(encoding='utf-8'))
+    if (summary_status.get('phase') != 'pilot' or summary_status.get('model') != 'all'
+            or summary_status.get('source_commit') != SOURCE_COMMIT
+            or summary_status.get('run_id') != pilot['run_id']
+            or summary_status.get('status') != 'complete'
+            or summary_status.get('completed_runs') != 12):
+        raise ValueError('pilot status does not establish completion for this source and run')
+    expected = set(itertools.product(('vsfc', 'review'), MODELS, ('lora', 'melora'), (42,)))
+    if not isinstance(report, list) or len(report) != len(expected):
+        raise ValueError('pilot report must contain all 12 pilot runs')
+    actual = set()
+    for entry in report:
+        if not isinstance(entry, dict):
+            raise ValueError('invalid pilot run')
+        identity = (entry.get('dataset'), entry.get('model'), entry.get('method'), entry.get('seed'))
+        runtime = entry.get('runtime')
+        if identity not in expected or identity in actual or not isinstance(runtime, dict):
+            raise ValueError('invalid or duplicated pilot run')
+        seconds = runtime.get('total_seconds')
+        if (isinstance(seconds, bool) or not isinstance(seconds, (int, float))
+                or not math.isfinite(seconds) or seconds <= 0
+                or not isinstance(entry.get('global_step'), int) or entry['global_step'] <= 0):
+            raise ValueError('pilot run lacks valid training measurements')
+        actual.add(identity)
+    if actual != expected:
+        raise ValueError('pilot report has an incomplete run matrix')
+    return str(path)
+
+
+def submit(phase, model, report_path=None, directory=STATE_DIR, invoke=kaggle, runner=RUNNER):
+    key = job_key(phase, model)
+    directory.mkdir(parents=True, exist_ok=True)
+    with ProcessLock(directory / 'benchmark.lock'):
+        state = load_state(directory)
+        if key in state['jobs']:
+            return state['jobs'][key]
+        report = require_pilot(state, report_path) if phase == 'main' else None
+        run_id = uuid.uuid4().hex
+        kernel = OWNER + '/melora-ext-' + run_id
+        package = directory / 'runs' / run_id / 'submission'
+        package.mkdir(parents=True, exist_ok=False)
+        settings = {'phase': phase, 'model': model, 'source_commit': SOURCE_COMMIT, 'run_id': run_id}
+        source = Path(runner).read_text(encoding='utf-8')
+        (package / 'payload.py').write_text('JOB_SETTINGS = ' + repr(settings) + '\n' + source, encoding='utf-8')
+        metadata = {'id': kernel, 'title': 'MELoRA extended ' + run_id, 'code_file': 'payload.py',
+                    'language': 'python', 'kernel_type': 'script', 'is_private': True,
+                    'enable_gpu': True, 'enable_internet': True, 'dataset_sources': [],
+                    'competition_sources': [], 'kernel_sources': [], 'model_sources': []}
+        (package / 'kernel-metadata.json').write_text(json.dumps(metadata, indent=2) + '\n', encoding='utf-8')
+        job = {'phase': phase, 'model': model, 'source_commit': SOURCE_COMMIT, 'run_id': run_id,
+               'kernel': kernel, 'status': 'SUBMITTING', 'package': str(package)}
+        if report is not None:
+            job['pilot_report'] = report
+        state['jobs'][key] = job
+        save_state(directory, state)
+        try:
+            result = invoke(['kernels', 'push', '-p', str(package), '--accelerator', 'NvidiaTeslaT4'])
+        except (OSError, subprocess.SubprocessError):
+            return job
+        if result.returncode == 0:
+            job['status'] = 'SUBMITTED'
+            save_state(directory, state)
+        return job
+
+
+def status(phase, model, directory=STATE_DIR, invoke=kaggle):
+    key = job_key(phase, model)
+    directory.mkdir(parents=True, exist_ok=True)
+    with ProcessLock(directory / 'benchmark.lock'):
+        state = load_state(directory)
+        job = state['jobs'].get(key)
+        if job is None:
+            raise ValueError('No submission for ' + key)
+        if job['status'] not in ('SUBMITTING', 'SUBMITTED', 'QUEUED', 'RUNNING'):
+            return job
+        try:
+            result = invoke(['kernels', 'status', job['kernel']])
+        except (OSError, subprocess.SubprocessError):
+            return job
+        match = re.search(r'KernelWorkerStatus\.([A-Z_]+)', result.stdout) if result.returncode == 0 else None
+        if match:
+            remote = match.group(1)
+            if remote in ('QUEUED', 'RUNNING'):
+                job['status'] = remote
+            elif remote == 'COMPLETE':
+                job['status'] = 'READY_TO_COLLECT'
+            elif remote in ('ERROR', 'CANCEL_ACKNOWLEDGED', 'CANCELLED'):
+                job['status'] = 'FAILED'
+            job['remote_status'] = remote
+            save_state(directory, state)
+        return job
+
+
+def collect(phase, model, directory=STATE_DIR, invoke=kaggle):
+    key = job_key(phase, model)
+    directory.mkdir(parents=True, exist_ok=True)
+    with ProcessLock(directory / 'benchmark.lock'):
+        state = load_state(directory)
+        job = state['jobs'].get(key)
+        if job is None:
+            raise ValueError('No submission for ' + key)
+        if job['status'] != 'READY_TO_COLLECT':
+            return job
+        target = directory / 'runs' / job['run_id'] / ('output-' + uuid.uuid4().hex)
+        target.mkdir()
+        job['output_dir'] = str(target.resolve())
+        job['status'] = 'COLLECTING'
+        save_state(directory, state)
+        try:
+            result = invoke(['kernels', 'output', job['kernel'], '-p', str(target)])
+        except (OSError, subprocess.SubprocessError):
+            return job
+        job['status'] = 'COLLECTED' if result.returncode == 0 else 'COLLECTION_FAILED'
+        save_state(directory, state)
+        return job
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest='command', required=True)
+    for name in ('submit', 'status', 'collect'):
+        command = commands.add_parser(name)
+        command.add_argument('phase', choices=('pilot', 'main'))
+        command.add_argument('--model', choices=MODELS)
+        if name == 'submit':
+            command.add_argument('--pilot-report', help='Acknowledge manual evaluation of the collected pilot-summary.json and its quota feasibility')
+    args = parser.parse_args(argv)
+    if args.phase == 'main' and not args.model:
+        parser.error('main requires --model')
+    if args.phase == 'pilot' and args.model:
+        parser.error('pilot does not accept --model')
+    model = args.model or 'all'
+    try:
+        if args.command == 'submit':
+            job = submit(args.phase, model, args.pilot_report)
+        elif args.command == 'status':
+            job = status(args.phase, model)
+        else:
+            job = collect(args.phase, model)
+    except (Busy, ValueError, OSError, json.JSONDecodeError) as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    print(json.dumps(job, indent=2, sort_keys=True))
+    return 1 if job['status'] in ('SUBMITTING', 'FAILED', 'COLLECTING', 'COLLECTION_FAILED') else 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())
