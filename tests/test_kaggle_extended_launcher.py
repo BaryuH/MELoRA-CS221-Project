@@ -76,6 +76,27 @@ def test_success_exit_with_kaggle_error_is_not_a_confirmed_push(tmp_path):
                            invoke=lambda _: pytest.fail('must not repeat uncertain push')) == job
 
 
+def test_retry_gpu_limit_requires_explicit_rejection_and_stops_on_uncertainty(tmp_path):
+    key = launcher.job_key('main', launcher.MODELS[0])
+    launcher.save_state(tmp_path, {'schema': 1, 'jobs': {key: {
+        'status': 'PENDING_GPU_SLOT', 'package': str(tmp_path)}}})
+    limited = launcher.retry_gpu_limit(launcher.MODELS[0], tmp_path,
+        lambda _: Result(stdout='Kernel push error: Maximum batch GPU session count of 2 reached.'))
+    assert limited['status'] == 'PENDING_GPU_SLOT'
+    uncertain = launcher.retry_gpu_limit(launcher.MODELS[0], tmp_path, lambda _: Result(stdout='unexpected'))
+    assert uncertain['status'] == 'SUBMISSION_UNCONFIRMED'
+    with pytest.raises(ValueError, match='not awaiting'):
+        launcher.retry_gpu_limit(launcher.MODELS[0], tmp_path, lambda _: pytest.fail('unexpected retry'))
+
+
+def test_retry_gpu_limit_confirms_accepted_push(tmp_path):
+    key = launcher.job_key('main', launcher.MODELS[0])
+    launcher.save_state(tmp_path, {'schema': 1, 'jobs': {key: {
+        'status': 'PENDING_GPU_SLOT', 'package': str(tmp_path)}}})
+    job = launcher.retry_gpu_limit(launcher.MODELS[0], tmp_path, lambda _: Result())
+    assert job['status'] == 'SUBMITTED'
+
+
 def test_process_lock_rejects_competitor(tmp_path):
     marker = tmp_path / 'ready'
     code = ('import sys,time; from pathlib import Path; '
