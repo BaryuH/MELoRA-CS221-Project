@@ -43,6 +43,7 @@ def test_payload_metadata_and_repeat_submission(tmp_path):
     assert payload == 'JOB_SETTINGS = ' + repr(settings) + '\nprint(JOB_SETTINGS)\n'
     metadata = json.loads((package / 'kernel-metadata.json').read_text())
     assert metadata['id'] == job['kernel']
+    assert metadata['id'].split('/', 1)[1] == metadata['title'].lower().replace(' ', '-')
     assert metadata['code_file'] == 'payload.py'
     assert metadata['is_private'] and metadata['enable_gpu'] and metadata['enable_internet']
 
@@ -101,6 +102,14 @@ def test_status_and_collect_are_explicit_and_no_overwrite(tmp_path):
     assert launcher.submit('pilot', 'all', directory=tmp_path, invoke=invoke, runner=runner) == collected
     assert job['run_id'] == collected['run_id']
     assert [call[1] for call in calls] == ['push', 'status', 'output']
+
+
+def test_status_failure_is_not_reported_as_a_success(tmp_path):
+    runner = tmp_path / 'runner.py'
+    runner.write_text('pass\n')
+    launcher.submit('pilot', 'all', directory=tmp_path, invoke=lambda _: Result(), runner=runner)
+    with pytest.raises(RuntimeError, match='status lookup failed'):
+        launcher.status('pilot', 'all', directory=tmp_path, invoke=lambda _: Result(1))
 
 
 def test_main_requires_evaluated_pilot(tmp_path):

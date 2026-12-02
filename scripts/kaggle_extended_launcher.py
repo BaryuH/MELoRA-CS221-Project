@@ -94,7 +94,7 @@ def submit(phase, model, report_path=None, directory=STATE_DIR, invoke=kaggle, r
             return state['jobs'][key]
         report = require_pilot(state, report_path) if phase == 'main' else None
         run_id = uuid.uuid4().hex
-        kernel = OWNER + '/melora-ext-' + run_id
+        kernel = OWNER + '/melora-extended-' + run_id
         package = directory / 'runs' / run_id / 'submission'
         package.mkdir(parents=True, exist_ok=False)
         settings = {'phase': phase, 'model': model, 'source_commit': SOURCE_COMMIT, 'run_id': run_id}
@@ -135,6 +135,8 @@ def status(phase, model, directory=STATE_DIR, invoke=kaggle):
             result = invoke(['kernels', 'status', job['kernel']])
         except (OSError, subprocess.SubprocessError):
             return job
+        if result.returncode != 0:
+            raise RuntimeError(f'Kaggle status lookup failed (exit {result.returncode}); submission state unchanged')
         match = re.search(r'KernelWorkerStatus\.([A-Z_]+)', result.stdout) if result.returncode == 0 else None
         if match:
             remote = match.group(1)
@@ -195,7 +197,7 @@ def main(argv=None):
             job = status(args.phase, model)
         else:
             job = collect(args.phase, model)
-    except (Busy, ValueError, OSError, json.JSONDecodeError) as exc:
+    except (Busy, ValueError, OSError, RuntimeError, json.JSONDecodeError) as exc:
         print(str(exc), file=sys.stderr)
         return 1
     print(json.dumps(job, indent=2, sort_keys=True))
