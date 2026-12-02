@@ -146,3 +146,38 @@ def test_main_checks_collected_pilot_matrix_and_identity(tmp_path):
     job = launcher.submit('main', launcher.MODELS[0], report_path, tmp_path, lambda _: Result(), runner)
     assert job['status'] == 'SUBMITTED'
     assert job['pilot_report'] == str(report_path.resolve())
+
+
+def test_summary_recovery_validates_pilot_without_claiming_full_collection(tmp_path):
+    run_dir = tmp_path / 'runs' / 'pilot-id'
+    run_dir.mkdir(parents=True)
+    pilot = {'status': 'COLLECTION_FAILED', 'remote_status': 'COMPLETE', 'run_id': 'pilot-id',
+             'kernel': 'owner/pilot'}
+    launcher.save_state(tmp_path, {'schema': 1, 'jobs': {'pilot': pilot}})
+    def invoke(args):
+        output = Path(args[args.index('-p') + 1]) / 'extended-benchmark'
+        output.mkdir()
+        status = {'phase': 'pilot', 'model': 'all', 'run_id': 'pilot-id',
+                  'source_commit': launcher.SOURCE_COMMIT, 'status': 'complete', 'completed_runs': 12}
+        report = [{'dataset': dataset, 'model': model, 'method': method, 'seed': 42,
+                   'runtime': {'total_seconds': 2}, 'global_step': 8}
+                  for dataset in ('vsfc', 'review') for model in launcher.MODELS
+                  for method in ('lora', 'melora')]
+        (output / 'status.json').write_text(json.dumps(status))
+        (output / 'pilot-summary.json').write_text(json.dumps(report))
+        return Result()
+    job = launcher.collect_summary(tmp_path, invoke)
+    assert job['status'] == 'COLLECTION_FAILED'
+    assert job['summary_status'] == 'COLLECTED'
+    report_path = Path(job['summary_output_dir']) / 'extended-benchmark' / 'pilot-summary.json'
+    assert launcher.require_pilot(launcher.load_state(tmp_path), report_path) == str(report_path.resolve())
+    assert launcher.collect_summary(tmp_path, lambda _: pytest.fail('must not collect twice')) == job
+
+
+def test_summary_recovery_does_not_accept_incomplete_output(tmp_path):
+    (tmp_path / 'runs' / 'pilot-id').mkdir(parents=True)
+    launcher.save_state(tmp_path, {'schema': 1, 'jobs': {'pilot': {
+        'status': 'COLLECTION_FAILED', 'remote_status': 'COMPLETE', 'run_id': 'pilot-id', 'kernel': 'owner/pilot'}}})
+    with pytest.raises(OSError):
+        launcher.collect_summary(tmp_path, lambda _: Result())
+    assert launcher.load_state(tmp_path)['jobs']['pilot']['summary_status'] == 'COLLECTION_FAILED'

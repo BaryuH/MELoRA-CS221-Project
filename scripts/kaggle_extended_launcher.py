@@ -49,10 +49,11 @@ def require_pilot(state, report_path):
     if report_path is None:
         raise ValueError('main requires --pilot-report')
     pilot = state['jobs'].get('pilot')
-    if not pilot or pilot['status'] != 'COLLECTED':
-        raise ValueError('pilot must be successfully collected first')
+    if not pilot or (pilot['status'] != 'COLLECTED' and pilot.get('summary_status') != 'COLLECTED'):
+        raise ValueError('pilot artifacts or verified summary must be collected first')
     path = Path(report_path).resolve(strict=True)
-    output = Path(pilot['output_dir']).resolve(strict=True)
+    output_dir = pilot['output_dir'] if pilot['status'] == 'COLLECTED' else pilot['summary_output_dir']
+    output = Path(output_dir).resolve(strict=True)
     if not path.is_file() or not path.is_relative_to(output):
         raise ValueError('pilot report must be a file in the collected pilot output')
     report = json.loads(path.read_text(encoding='utf-8'))
@@ -175,10 +176,41 @@ def collect(phase, model, directory=STATE_DIR, invoke=kaggle):
         return job
 
 
+def collect_summary(directory=STATE_DIR, invoke=kaggle):
+    """Recover a pilot summary without claiming that all artifacts were collected."""
+    with ProcessLock(directory / 'benchmark.lock'):
+        state = load_state(directory)
+        job = state['jobs'].get('pilot')
+        if not job or job.get('remote_status') != 'COMPLETE':
+            raise ValueError('pilot must be remotely complete before collecting its summary')
+        if job.get('summary_status'):
+            return job
+        target = directory / 'runs' / job['run_id'] / ('summary-' + uuid.uuid4().hex)
+        target.mkdir()
+        job['summary_output_dir'] = str(target.resolve())
+        job['summary_status'] = 'COLLECTING'
+        save_state(directory, state)
+        try:
+            result = invoke(['kernels', 'output', job['kernel'], '-p', str(target), '--page-size', '100',
+                             '--file-pattern', r'(^|/)(pilot-summary\.json|status\.json)$'])
+            if result.returncode != 0:
+                raise RuntimeError(f'Kaggle summary download failed (exit {result.returncode}): {getattr(result, "stderr", "")}')
+            report = target / 'extended-benchmark' / 'pilot-summary.json'
+            trial = {'jobs': {'pilot': dict(job, status='COLLECTED', output_dir=str(target))}}
+            require_pilot(trial, report)
+        except (OSError, subprocess.SubprocessError, ValueError, RuntimeError, json.JSONDecodeError):
+            job['summary_status'] = 'COLLECTION_FAILED'
+            save_state(directory, state)
+            raise
+        job['summary_status'] = 'COLLECTED'
+        save_state(directory, state)
+        return job
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest='command', required=True)
-    for name in ('submit', 'status', 'collect'):
+    for name in ('submit', 'status', 'collect', 'collect-summary'):
         command = commands.add_parser(name)
         command.add_argument('phase', choices=('pilot', 'main'))
         command.add_argument('--model', choices=MODELS)
@@ -189,19 +221,24 @@ def main(argv=None):
         parser.error('main requires --model')
     if args.phase == 'pilot' and args.model:
         parser.error('pilot does not accept --model')
+    if args.command == 'collect-summary' and args.phase != 'pilot':
+        parser.error('collect-summary is only available for pilot')
     model = args.model or 'all'
     try:
         if args.command == 'submit':
             job = submit(args.phase, model, args.pilot_report)
         elif args.command == 'status':
             job = status(args.phase, model)
-        else:
+        elif args.command == 'collect':
             job = collect(args.phase, model)
+        else:
+            job = collect_summary()
     except (Busy, ValueError, OSError, RuntimeError, json.JSONDecodeError) as exc:
         print(str(exc), file=sys.stderr)
         return 1
     print(json.dumps(job, indent=2, sort_keys=True))
-    return 1 if job['status'] in ('SUBMITTING', 'FAILED', 'COLLECTING', 'COLLECTION_FAILED') else 0
+    result_status = job.get('summary_status') if args.command == 'collect-summary' else job['status']
+    return 1 if result_status in ('SUBMITTING', 'FAILED', 'COLLECTING', 'COLLECTION_FAILED') else 0
 
 
 if __name__ == '__main__':
