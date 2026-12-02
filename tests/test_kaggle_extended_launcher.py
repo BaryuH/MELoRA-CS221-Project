@@ -10,7 +10,7 @@ from scripts import kaggle_extended_launcher as launcher
 
 
 class Result:
-    def __init__(self, code=0, stdout=''):
+    def __init__(self, code=0, stdout='Kernel version successfully pushed.'):
         self.returncode = code
         self.stdout = stdout
 
@@ -59,10 +59,21 @@ def test_failed_or_uncertain_push_is_never_repeated(tmp_path, failure):
             raise failure
         return failure
     job = launcher.submit('pilot', 'all', directory=tmp_path, invoke=invoke, runner=runner)
-    assert job['status'] == 'SUBMITTING'
+    assert job['status'] == ('SUBMITTING' if isinstance(failure, Exception) else 'SUBMISSION_UNCONFIRMED')
     assert launcher.submit('pilot', 'all', directory=tmp_path, invoke=invoke, runner=runner) == job
     assert len(calls) == 1
     assert json.loads((tmp_path / 'state.json').read_text())['jobs']['pilot'] == job
+
+
+def test_success_exit_with_kaggle_error_is_not_a_confirmed_push(tmp_path):
+    runner = tmp_path / 'runner.py'
+    runner.write_text('pass\n')
+    job = launcher.submit('pilot', 'all', directory=tmp_path, runner=runner,
+                          invoke=lambda _: Result(stdout='Kernel push error: limit reached'))
+    assert job['status'] == 'SUBMISSION_UNCONFIRMED'
+    assert 'limit reached' in job['push_response']
+    assert launcher.submit('pilot', 'all', directory=tmp_path, runner=runner,
+                           invoke=lambda _: pytest.fail('must not repeat uncertain push')) == job
 
 
 def test_process_lock_rejects_competitor(tmp_path):

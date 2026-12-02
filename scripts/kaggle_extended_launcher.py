@@ -116,9 +116,12 @@ def submit(phase, model, report_path=None, directory=STATE_DIR, invoke=kaggle, r
             result = invoke(['kernels', 'push', '-p', str(package), '--accelerator', 'NvidiaTeslaT4'])
         except (OSError, subprocess.SubprocessError):
             return job
-        if result.returncode == 0:
+        if result.returncode == 0 and re.search(r'Kernel version(?: \d+)? successfully pushed\.', result.stdout):
             job['status'] = 'SUBMITTED'
-            save_state(directory, state)
+        else:
+            job['status'] = 'SUBMISSION_UNCONFIRMED'
+            job['push_response'] = result.stdout[-2000:]
+        save_state(directory, state)
         return job
 
 
@@ -130,7 +133,7 @@ def status(phase, model, directory=STATE_DIR, invoke=kaggle):
         job = state['jobs'].get(key)
         if job is None:
             raise ValueError('No submission for ' + key)
-        if job['status'] not in ('SUBMITTING', 'SUBMITTED', 'QUEUED', 'RUNNING'):
+        if job['status'] not in ('SUBMITTING', 'SUBMISSION_UNCONFIRMED', 'SUBMITTED', 'QUEUED', 'RUNNING'):
             return job
         try:
             result = invoke(['kernels', 'status', job['kernel']])
@@ -238,7 +241,7 @@ def main(argv=None):
         return 1
     print(json.dumps(job, indent=2, sort_keys=True))
     result_status = job.get('summary_status') if args.command == 'collect-summary' else job['status']
-    return 1 if result_status in ('SUBMITTING', 'FAILED', 'COLLECTING', 'COLLECTION_FAILED') else 0
+    return 1 if result_status in ('SUBMITTING', 'SUBMISSION_UNCONFIRMED', 'FAILED', 'COLLECTING', 'COLLECTION_FAILED') else 0
 
 
 if __name__ == '__main__':
