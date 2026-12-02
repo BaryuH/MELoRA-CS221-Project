@@ -10,7 +10,7 @@ from src import project_train
 
 
 @pytest.mark.parametrize('task,epochs,batch,lr',[
-    ('sst2',5,128,5e-4),('mrpc',5,128,4e-4),('stsb',5,128,4e-4),('cola',5,64,4e-4)])
+    ('sst2',60,128,5e-4),('mrpc',30,128,4e-4),('stsb',40,128,4e-4),('cola',80,64,4e-4)])
 def test_main_cli_resolves_the_per_task_training_budget(monkeypatch,task,epochs,batch,lr):
     monkeypatch.setattr(sys,'argv',['train','--task',task,'--method','lora','--output-dir','unused',
         '--model-revision','a'*40,'--dataset-revision','b'*40])

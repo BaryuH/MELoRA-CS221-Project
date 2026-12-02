@@ -45,8 +45,8 @@ from src.project_data import compute_metrics, prepare_data
 
 MODEL = "FacebookAI/roberta-base"
 PRIMARY_METRICS = {"sst2": "accuracy", "mrpc": "accuracy", "stsb": "pearson", "cola": "matthews_correlation"}
-# Initial adapted-reproduction budget: 5 epochs per task (paper Table 7 uses 60/30/40/80; override via --epochs).
-TASK_DEFAULTS = {"sst2": (5, 128, 5e-4), "mrpc": (5, 128, 4e-4), "stsb": (5, 128, 4e-4), "cola": (5, 64, 4e-4)}
+# Paper (MELoRA Table 7, RoBERTa-base) budget: epochs / effective batch / adapter LR per task; override via --epochs.
+TASK_DEFAULTS = {"sst2": (60, 128, 5e-4), "mrpc": (30, 128, 4e-4), "stsb": (40, 128, 4e-4), "cola": (80, 64, 4e-4)}
 MODEL_MAX_LENGTHS = {
     "FacebookAI/roberta-base": 512,
     "FacebookAI/xlm-roberta-base": 512,
