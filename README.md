@@ -140,16 +140,16 @@ Kết quả ở `outputs/glue/quick/`; chỉ đánh giá official validation sau
 
 Job đã submit/đang chạy vẫn dùng script và budget lúc submit. Pull code không rút ngắn job đó; không xóa state của launcher để gửi lại cùng ID. Muốn dùng quick phải chạy một job/output mới sau khi xử lý job cũ theo quy trình hiện có.
 
-### 4b. Bản main5epochs và pilot trên GPU (tùy chọn, chạy lâu hơn)
+### 4b. Bản main đủ epoch theo paper và pilot trên GPU
 
-| Task | Epochs mặc định (D023) | Paper Table 7 | LR adapter | Effective batch | Max length |
+| Task | Epochs mặc định (= paper Table 7) | Paper Table 7 | LR adapter | Effective batch | Max length |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| SST-2 | 5 | 60 | 5e-4 | 128 | 256 |
-| MRPC | 5 | 30 | 4e-4 | 128 | 256 |
-| STS-B | 5 | 40 | 4e-4 | 128 | 256 |
-| CoLA | 5 | 80 | 4e-4 | 64 | 256 |
+| SST-2 | 60 | 60 | 5e-4 | 128 | 256 |
+| MRPC | 30 | 30 | 4e-4 | 128 | 256 |
+| STS-B | 40 | 40 | 4e-4 | 128 | 256 |
+| CoLA | 80 | 80 | 4e-4 | 64 | 256 |
 
-Main giai đoạn đầu dùng ngân sách **5 epochs** (adapted reproduction; có thể truyền `--epochs` nếu chạy full budget paper), FP16, microbatch 8, accumulation 16 (hoặc 8 cho CoLA) và seeds 42/43/44. LoRA `R=8` và MELoRA `n=2, k=8`, cùng `alpha=16`, `query/value`, cùng adapter count (`294.912`); hỗ trợ tuỳ chỉnh `--rank`, `--num-blocks`, `--lora-alpha`, `--max-train-samples` và `--resume-from-checkpoint auto`. Chọn checkpoint theo internal-dev metric từng task. Runner giữ tối đa 2 checkpoint (`best` + `last`) và tự chia sẻ cache dữ liệu qua `MELORA_DATA_CACHE`. `--precision fp32` phục vụ CPU smoke hoặc một protocol FP32 công bố riêng.
+Main dùng ngân sách **epoch đầy đủ theo paper** 60/30/40/80 (SST-2/MRPC/STS-B/CoLA; vẫn có thể truyền `--epochs` để rút ngắn), FP16, microbatch 8, accumulation 16 (hoặc 8 cho CoLA) và seeds 42/43/44. LoRA `R=8` và MELoRA `n=2, k=8`, cùng `alpha=16`, `query/value`, cùng adapter count (`294.912`); hỗ trợ tuỳ chỉnh `--rank`, `--num-blocks`, `--lora-alpha`, `--max-train-samples` và `--resume-from-checkpoint auto`. Chọn checkpoint theo internal-dev metric từng task. Runner giữ tối đa 2 checkpoint (`best` + `last`) và tự chia sẻ cache dữ liệu qua `MELORA_DATA_CACHE`. `--precision fp32` phục vụ CPU smoke hoặc một protocol FP32 công bố riêng.
 
 Chạy8pilot100steps trên đúng GPU, xem `resolved_config.json` từng run để đọc `runtime.training_seconds`, peak allocated/reserved bytes và throughput trong training metrics:
 
