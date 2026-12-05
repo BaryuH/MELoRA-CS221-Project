@@ -1,11 +1,11 @@
 # MELoRA Reproduction và mở rộng trên tiếng Việt
 
-Đồ án cuối kỳ NLP tìm hiểu và so sánh **LoRA** với **MELoRA** theo hai phần:
+Đồ án cuối kỳ NLP của cô Quý tìm hiểu và so sánh **LoRA** với **MELoRA** theo hai phần:
 
-| Phần | Backbone | Dataset | Thiết lập so sánh |
-| --- | --- | --- | --- |
-| Reproduce | RoBERTa-base | SST-2, MRPC, STS-B, CoLA | LoRA và MELoRA trên từng task |
-| Mở rộng | PhoBERT base, PhoBERT base v2, XLM-R base | UIT-VSFC và `anotherpolarbear/vietnamese-sentiment-analysis` | LoRA và MELoRA trên từng cặp backbone–dataset |
+| Phần      | Backbone                                  | Dataset                                                      | Thiết lập so sánh                             |
+| --------- | ----------------------------------------- | ------------------------------------------------------------ | --------------------------------------------- |
+| Reproduce | RoBERTa-base                              | SST-2, MRPC, STS-B, CoLA                                     | LoRA và MELoRA trên từng task                 |
+| Mở rộng   | PhoBERT base, PhoBERT base v2, XLM-R base | UIT-VSFC và `anotherpolarbear/vietnamese-sentiment-analysis` | LoRA và MELoRA trên từng cặp backbone–dataset |
 
 Trong từng cặp so sánh, giữ nhất quán dữ liệu, split, tokenizer, seed và ngân sách huấn luyện. Training chọn checkpoint bằng tập development; đánh giá final là bước riêng sau khi khóa cấu hình.
 
@@ -21,30 +21,30 @@ Trong cấu hình so sánh ban đầu, LoRA có rank `R=8`; MELoRA có `n=2` blo
 
 ## Cấu trúc chính
 
-| Đường dẫn | Mục đích |
-| --- | --- |
-| `src/peft-0.5.0/` | Fork PEFT của tác giả có MELoRA; cài editable khi setup |
-| `src/project_data.py` | Đọc GLUE, chia fit/internal-dev theo nhóm văn bản, tạo manifest và tính metric |
-| `src/project_train.py` | Runner chung cho LoRA/MELoRA; chọn checkpoint theo internal-dev |
-| `src/project_evaluate.py` | Đánh giá checkpoint đã chọn trên official validation, tách khỏi training |
-| `src/project_artifacts.py` | Khóa hash config/adapter/selection, kiểm tra trước khi truy cập dữ liệu đánh giá cuối |
-| `src/run_glue_lora.py` | Runner dựa trên source tác giả, được dùng bởi launcher smoke |
-| `extended_benmark/` | Chuẩn bị dữ liệu, huấn luyện và đánh giá cuối cho các thí nghiệm tiếng Việt |
-| `scripts/setup_glue.sh` | Cài dependencies và fork PEFT vào môi trường hiện tại |
-| `scripts/run_main.sh` | Chạy một task và một phương pháp với runner của dự án |
-| `scripts/run_glue_suite.sh` | Chạy tuần tự 8 pilot hoặc 24 main run theo protocol GLUE đã chốt (tự động skip run đã seal) |
-| `scripts/run_extended.sh` | Chạy một cặp backbone–dataset tiếng Việt và một phương pháp |
-| `scripts/run_extended_suite.sh` | Chạy tuần tự 12 pilot hoặc 36 main run cho toàn bộ ma trận tiếng Việt (tự động skip run đã seal) |
-| `scripts/run_glue.sh` | Smoke test runner gốc, không dùng làm kết quả main |
-| `scripts/requirements-glue.txt` | Các dependency trực tiếp được pin cho pipeline |
-| `environments.txt` | Snapshot package từ môi trường Windows CUDA 12.4 đã thử |
-| `tests/` | Kiểm tra adapter, checkpoint, dữ liệu và evaluation |
-| `notebooks/kaggle_t4_probe.ipynb` | Kiểm tra phần cứng và phép toán CUDA trên Kaggle T4 |
-| `scripts/kaggle_t4_pilot.py` | Pilot Kaggle một T4, Python 3.10/cu124, hai method và internal-dev |
-| `scripts/kaggle_pilot_launcher.py` | Điều phối pilot với khóa OS và trạng thái bền vững; không tự gửi lại submit bất định |
-| `scripts/kaggle_extended_benchmark.py` | Payload Kaggle T4 cho pilot tiếng Việt và các run 5 epoch theo backbone |
-| `scripts/kaggle_extended_launcher.py` | Nộp/theo dõi từng job tiếng Việt, giữ state và khóa chống nộp trùng |
-| `outputs/` | Manifest, checkpoint và kết quả cục bộ; không đưa vào Git |
+| Đường dẫn                              | Mục đích                                                                                         |
+| -------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| `src/peft-0.5.0/`                      | Fork PEFT của tác giả có MELoRA; cài editable khi setup                                          |
+| `src/project_data.py`                  | Đọc GLUE, chia fit/internal-dev theo nhóm văn bản, tạo manifest và tính metric                   |
+| `src/project_train.py`                 | Runner chung cho LoRA/MELoRA; chọn checkpoint theo internal-dev                                  |
+| `src/project_evaluate.py`              | Đánh giá checkpoint đã chọn trên official validation, tách khỏi training                         |
+| `src/project_artifacts.py`             | Khóa hash config/adapter/selection, kiểm tra trước khi truy cập dữ liệu đánh giá cuối            |
+| `src/run_glue_lora.py`                 | Runner dựa trên source tác giả, được dùng bởi launcher smoke                                     |
+| `extended_benmark/`                    | Chuẩn bị dữ liệu, huấn luyện và đánh giá cuối cho các thí nghiệm tiếng Việt                      |
+| `scripts/setup_glue.sh`                | Cài dependencies và fork PEFT vào môi trường hiện tại                                            |
+| `scripts/run_main.sh`                  | Chạy một task và một phương pháp với runner của dự án                                            |
+| `scripts/run_glue_suite.sh`            | Chạy tuần tự 8 pilot hoặc 24 main run theo protocol GLUE đã chốt (tự động skip run đã seal)      |
+| `scripts/run_extended.sh`              | Chạy một cặp backbone–dataset tiếng Việt và một phương pháp                                      |
+| `scripts/run_extended_suite.sh`        | Chạy tuần tự 12 pilot hoặc 36 main run cho toàn bộ ma trận tiếng Việt (tự động skip run đã seal) |
+| `scripts/run_glue.sh`                  | Smoke test runner gốc, không dùng làm kết quả main                                               |
+| `scripts/requirements-glue.txt`        | Các dependency trực tiếp được pin cho pipeline                                                   |
+| `environments.txt`                     | Snapshot package từ môi trường Windows CUDA 12.4 đã thử                                          |
+| `tests/`                               | Kiểm tra adapter, checkpoint, dữ liệu và evaluation                                              |
+| `notebooks/kaggle_t4_probe.ipynb`      | Kiểm tra phần cứng và phép toán CUDA trên Kaggle T4                                              |
+| `scripts/kaggle_t4_pilot.py`           | Pilot Kaggle một T4, Python 3.10/cu124, hai method và internal-dev                               |
+| `scripts/kaggle_pilot_launcher.py`     | Điều phối pilot với khóa OS và trạng thái bền vững; không tự gửi lại submit bất định             |
+| `scripts/kaggle_extended_benchmark.py` | Payload Kaggle T4 cho pilot tiếng Việt và các run 5 epoch theo backbone                          |
+| `scripts/kaggle_extended_launcher.py`  | Nộp/theo dõi từng job tiếng Việt, giữ state và khóa chống nộp trùng                              |
+| `outputs/`                             | Manifest, checkpoint và kết quả cục bộ; không đưa vào Git                                        |
 
 ## USAGE — Hướng dẫn chạy
 
@@ -109,12 +109,12 @@ Training seed mặc định là `42`; split seed mặc định là `2026` và kh
 
 ### 4. Chọn task và tùy chỉnh
 
-| `--task` | Bài toán | Metric chọn checkpoint trên internal-dev |
-| --- | --- | --- |
-| `sst2` | Phân loại cảm xúc | Accuracy |
-| `mrpc` | Nhận diện cặp câu diễn đạt tương đương | Accuracy; báo thêm F1 |
-| `stsb` | Hồi quy độ tương đồng ngữ nghĩa | Pearson; báo thêm Spearman |
-| `cola` | Phân loại tính chấp nhận ngữ pháp | Matthews correlation |
+| `--task` | Bài toán                               | Metric chọn checkpoint trên internal-dev |
+| -------- | -------------------------------------- | ---------------------------------------- |
+| `sst2`   | Phân loại cảm xúc                      | Accuracy                                 |
+| `mrpc`   | Nhận diện cặp câu diễn đạt tương đương | Accuracy; báo thêm F1                    |
+| `stsb`   | Hồi quy độ tương đồng ngữ nghĩa        | Pearson; báo thêm Spearman               |
+| `cola`   | Phân loại tính chấp nhận ngữ pháp      | Matthews correlation                     |
 
 Đổi `--task` và `--method {lora,melora}` trong lệnh trên; giữ cùng model/data revisions, seed, split và ngân sách giữa hai phương pháp khi so sánh. Các tùy chọn `--epochs`, `--batch-size`, `--gradient-accumulation-steps`, `--max-length` và `--learning-rate` được liệt kê đầy đủ qua `python -m src.project_train --help`. `--max-steps` ghi đè số epoch; bỏ cờ này chỉ sau khi đã chọn ngân sách từ pilot.
 
@@ -127,12 +127,12 @@ export CUDA_VISIBLE_DEVICES=0
 bash scripts/run_glue_suite.sh quick
 ```
 
-| Task | Max optimizer steps / phương pháp | Số seeds |
-| --- | ---: | ---: |
-| SST-2 | 1.000 | 1 |
-| MRPC | 100 | 1 |
-| STS-B | 150 | 1 |
-| CoLA | 300 | 1 |
+| Task  | Max optimizer steps / phương pháp | Số seeds |
+| ----- | --------------------------------: | -------: |
+| SST-2 |                             1.000 |        1 |
+| MRPC  |                               100 |        1 |
+| STS-B |                               150 |        1 |
+| CoLA  |                               300 |        1 |
 
 Tổng8run,3.100optimizer steps cho cả LoRA/MELoRA. Bản main hiện tại5epochs/3seeds có khoảng19.700steps; bản đủ epoch paper trước đây khoảng242.000steps. `--max-steps` ghi đè horizon epochs; LR, nguồn data/split, rank/mini-rank, scaling và chọn checkpoint trên internal-dev giữ nguyên. Không chọn một subset cố định, nhưng cap có thể dừng trước khi model gặp hết mọi mẫu, nhất là variant T4. Local/4090 quick giữ effective batch128/128/128/64 và length256. Cùng task, hai phương pháp luôn cùng budget. Đây là ngân sách ban đầu để tiết kiệm chi phí, chưa có bằng chứng hội tụ hoặc đủ chất lượng trên mọi task. Số bước ít hơn không phải dự đoán speedup tương ứng.
 
@@ -144,12 +144,12 @@ Job đã submit/đang chạy vẫn dùng script và budget lúc submit. Pull cod
 
 ### 4b. Bản main đủ epoch theo paper và pilot trên GPU
 
-| Task | Epochs mặc định (= paper Table 7) | Paper Table 7 | LR adapter | Effective batch | Max length |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| SST-2 | 60 | 60 | 5e-4 | 128 | 256 |
-| MRPC | 30 | 30 | 4e-4 | 128 | 256 |
-| STS-B | 40 | 40 | 4e-4 | 128 | 256 |
-| CoLA | 80 | 80 | 4e-4 | 64 | 256 |
+| Task  | Epochs mặc định (= paper Table 7) | Paper Table 7 | LR adapter | Effective batch | Max length |
+| ----- | --------------------------------: | ------------: | ---------: | --------------: | ---------: |
+| SST-2 |                                60 |            60 |       5e-4 |             128 |        256 |
+| MRPC  |                                30 |            30 |       4e-4 |             128 |        256 |
+| STS-B |                                40 |            40 |       4e-4 |             128 |        256 |
+| CoLA  |                                80 |            80 |       4e-4 |              64 |        256 |
 
 Main dùng ngân sách **epoch đầy đủ theo paper** 60/30/40/80 (SST-2/MRPC/STS-B/CoLA; vẫn có thể truyền `--epochs` để rút ngắn), FP16, microbatch 8, accumulation 16 (hoặc 8 cho CoLA) và seeds 42/43/44. LoRA `R=8` và MELoRA `n=2, k=8`, cùng `alpha=16`, `query/value`, cùng adapter count (`294.912`); hỗ trợ tuỳ chỉnh `--rank`, `--num-blocks`, `--lora-alpha`, `--max-train-samples` và `--resume-from-checkpoint auto`. Chọn checkpoint theo internal-dev metric từng task. Runner giữ tối đa 2 checkpoint (`best` + `last`) và tự chia sẻ cache dữ liệu qua `MELORA_DATA_CACHE`. `--precision fp32` phục vụ CPU smoke hoặc một protocol FP32 công bố riêng.
 
@@ -185,10 +185,10 @@ bash scripts/run_extended.sh --dataset vsfc --model phobert-base --method melora
 
 Chọn `--dataset vsfc` hoặc `review`, và model trong bảng:
 
-| `--model` | Backbone | `--model-revision` |
-| --- | --- | --- |
-| `phobert-base` | `vinai/phobert-base` | `01daacda68afe13d83023d16ec647239e344a1e6` |
-| `phobert-base-v2` | `vinai/phobert-base-v2` | `86cd7fd4c148980922ac11a2cf5e257f2ba639e1` |
+| `--model`          | Backbone                      | `--model-revision`                         |
+| ------------------ | ----------------------------- | ------------------------------------------ |
+| `phobert-base`     | `vinai/phobert-base`          | `01daacda68afe13d83023d16ec647239e344a1e6` |
+| `phobert-base-v2`  | `vinai/phobert-base-v2`       | `86cd7fd4c148980922ac11a2cf5e257f2ba639e1` |
 | `xlm-roberta-base` | `FacebookAI/xlm-roberta-base` | `e73636d4f797dec63c3081bb6ed5c7b0bb3f2089` |
 
 UIT-VSFC dùng split train/validation/test gốc. Dataset `review` dùng nhãn 1–5 ánh xạ sang 0–4 và chia 10% train theo nhóm văn bản, phân tầng xấp xỉ; các bản ghi train trùng test sau chuẩn hóa Unicode NFC và khoảng trắng được loại trước khi chia. Manifest lưu hash, sample ID, mapping và bản ghi bị loại; việc kiểm tra trùng có xem đầu vào test nhưng không dùng nhãn test để chọn model.
