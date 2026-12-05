@@ -115,3 +115,15 @@ def test_two_visible_gpus_fail_before_downloads_or_creating_a_run(monkeypatch,tm
     monkeypatch.setattr(runner.AutoTokenizer,'from_pretrained',forbidden)
     with pytest.raises(RuntimeError,match='one visible GPU'): runner.main()
     assert not (tmp_path/'run').exists()
+
+
+@pytest.mark.parametrize('model',['FacebookAI/roberta-base','FacebookAI/xlm-roberta-base'])
+def test_main_cli_accepts_glue_backbones_and_rejects_others(monkeypatch,model):
+    base=['train','--task','sst2','--method','lora','--output-dir','unused','--model-revision','a'*40,'--dataset-revision','b'*40]
+    monkeypatch.setattr(sys,'argv',base+['--model',model])
+    assert project_train.parse_args().model==model
+    monkeypatch.setattr(sys,'argv',base)
+    assert project_train.parse_args().model=='FacebookAI/roberta-base'
+    monkeypatch.setattr(sys,'argv',base+['--model','vinai/phobert-base'])
+    with pytest.raises(SystemExit):
+        project_train.parse_args()

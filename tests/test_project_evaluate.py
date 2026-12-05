@@ -54,3 +54,20 @@ def test_evaluation_writes_predictions_with_correct_ids(monkeypatch, tmp_path,fa
     before=(run/'final_eval/predictions.jsonl').read_bytes()
     with pytest.raises(FileExistsError): project_evaluate.main()
     assert (run/'final_eval/predictions.jsonl').read_bytes()==before
+
+
+def test_split_check_ignores_cache_fingerprints_but_catches_sample_changes(tmp_path):
+    import hashlib, json
+    base={'task':'sst2','train':[{'idx':1}],'dev':[{'idx':2}],'final':[{'idx':3}]}
+    def write(path,manifest):
+        path.mkdir(); b=(json.dumps(manifest,ensure_ascii=False,sort_keys=True,indent=2)+'\n').encode(); (path/'sample_manifest.json').write_bytes(b); return b
+    run=tmp_path/'run'; stored=write(run,{**base,'dataset_fingerprints':{'train':'a'}})
+    cfg={'data':{'manifest_sha256':hashlib.sha256(stored).hexdigest()}}
+    write(tmp_path/'same',{**base,'dataset_fingerprints':{'train':'DIFFERENT'}})
+    project_evaluate._verify_split_matches(run,cfg,{'manifest_path':str(tmp_path/'same'/'sample_manifest.json'),'manifest_sha256':'x'})
+    write(tmp_path/'bad',{**base,'dev':[{'idx':99}],'dataset_fingerprints':{'train':'a'}})
+    with pytest.raises(RuntimeError,match='differs'):
+        project_evaluate._verify_split_matches(run,cfg,{'manifest_path':str(tmp_path/'bad'/'sample_manifest.json'),'manifest_sha256':'x'})
+    (run/'sample_manifest.json').write_text('{}')
+    with pytest.raises(RuntimeError,match='modified'):
+        project_evaluate._verify_split_matches(run,cfg,{'manifest_path':str(tmp_path/'same'/'sample_manifest.json'),'manifest_sha256':'x'})
