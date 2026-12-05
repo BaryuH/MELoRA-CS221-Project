@@ -44,9 +44,10 @@ from src.project_artifacts import seal_selection
 from src.project_data import compute_metrics, prepare_data
 
 MODEL = "FacebookAI/roberta-base"
+GLUE_MODELS = ("FacebookAI/roberta-base", "FacebookAI/xlm-roberta-base")
 PRIMARY_METRICS = {"sst2": "accuracy", "mrpc": "accuracy", "stsb": "pearson", "cola": "matthews_correlation"}
-# Initial adapted-reproduction budget: 5 epochs per task (paper Table 7 uses 60/30/40/80; override via --epochs).
-TASK_DEFAULTS = {"sst2": (5, 128, 5e-4), "mrpc": (5, 128, 4e-4), "stsb": (5, 128, 4e-4), "cola": (5, 64, 4e-4)}
+# Paper (MELoRA Table 7, RoBERTa-base) budget: epochs / effective batch / adapter LR per task; override via --epochs.
+TASK_DEFAULTS = {"sst2": (60, 128, 5e-4), "mrpc": (30, 128, 4e-4), "stsb": (40, 128, 4e-4), "cola": (80, 64, 4e-4)}
 MODEL_MAX_LENGTHS = {
     "FacebookAI/roberta-base": 512,
     "FacebookAI/xlm-roberta-base": 512,
@@ -143,6 +144,7 @@ def parse_args():
     parser.add_argument("--task", required=True, choices=PRIMARY_METRICS)
     parser.add_argument("--method", required=True, choices=("lora", "melora"))
     parser.add_argument("--output-dir", required=True)
+    parser.add_argument("--model", choices=GLUE_MODELS, default=MODEL, help="Backbone; default is the paper's RoBERTa-base")
     parser.add_argument("--model-revision", required=True, type=sha_revision)
     parser.add_argument("--dataset-revision", required=True, type=sha_revision)
     parser.add_argument("--max-steps", type=positive_int, default=None)
@@ -183,7 +185,7 @@ def parse_args():
     if not (0.0 <= args.lora_dropout < 1.0):
         parser.error("lora-dropout must be in [0.0, 1.0)")
     try:
-        validate_max_length_for_model(MODEL, args.max_length)
+        validate_max_length_for_model(args.model, args.max_length)
     except ValueError as exc:
         parser.error(str(exc))
     return args
@@ -398,7 +400,8 @@ def main():
     args = parse_args()
     precision = getattr(args, "precision", "fp16")
     check_runtime_environment(precision)
-    validate_max_length_for_model(MODEL, args.max_length)
+    model_id = getattr(args, "model", MODEL)
+    validate_max_length_for_model(model_id, args.max_length)
     output = Path(args.output_dir).resolve()
     resume_ckpt = resolve_resume_checkpoint(output, getattr(args, "resume_from_checkpoint", None))
 
@@ -411,7 +414,7 @@ def main():
     job_started = time.perf_counter()
     started_at = datetime.now(timezone.utc).isoformat()
     set_seed(args.seed)
-    tokenizer = AutoTokenizer.from_pretrained(MODEL, revision=args.model_revision)
+    tokenizer = AutoTokenizer.from_pretrained(model_id, revision=args.model_revision)
     train, dev, _final, data_metadata = prepare_data(
         args.task,
         tokenizer,
@@ -424,7 +427,7 @@ def main():
     )
     set_seed(args.seed)
     model = AutoModelForSequenceClassification.from_pretrained(
-        MODEL,
+        model_id,
         revision=args.model_revision,
         num_labels=1 if args.task == "stsb" else 2,
         finetuning_task=args.task,
@@ -463,7 +466,7 @@ def main():
     provenance = collect_provenance(ROOT)
     config_metadata = {
         **vars(args),
-        "model": MODEL,
+        "model": model_id,
         "peft_source": str(Path(peft.__file__).resolve()),
         "provenance": provenance,
         "started_at": started_at,

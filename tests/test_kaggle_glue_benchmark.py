@@ -36,7 +36,11 @@ def test_successful_pilot_runs_each_glue_pair(tmp_path):
         assert args[args.index('--gradient-accumulation-steps') + 1] == ('8' if name.startswith('cola-') else '16')
         assert Path(args[args.index('--output-dir') + 1]) == tmp_path / name
         if not name.startswith('pilot-'):
-            assert args[args.index('--epochs') + 1] == '5'
+            expected={'sst2':1000,'mrpc':100,'stsb':150,'cola':300}
+            task=args[args.index('--task')+1]
+            assert int(args[args.index('--max-steps')+1])==expected[task]
+            assert '--epochs' not in args
+            assert args[args.index('--precision')+1]=='fp16'
 
 
 def test_stream_command_saves_output_and_propagates_failure(tmp_path, capsys):

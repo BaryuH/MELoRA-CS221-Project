@@ -53,7 +53,9 @@ def test_crash_after_remote_acceptance_only_checks_status(tmp_path):
 def test_competing_process_cannot_submit(tmp_path):
     marker = tmp_path / 'locked'
     code = '''from pathlib import Path\nimport sys,time\nfrom scripts.kaggle_pilot_launcher import ProcessLock\nwith ProcessLock(Path(sys.argv[1]) / "benchmark.lock"):\n Path(sys.argv[2]).write_text("locked")\n time.sleep(30)\n'''
-    process = subprocess.Popen([sys.executable, '-c', code, str(tmp_path), str(marker)], cwd=launcher.ROOT)
+    # A Windows venv shim has a different PID from its child; terminate the actual lock holder.
+    interpreter = sys._base_executable if os.name == 'nt' else sys.executable
+    process = subprocess.Popen([interpreter, '-c', code, str(tmp_path), str(marker)], cwd=launcher.ROOT)
     try:
         deadline = time.monotonic() + 10
         while not marker.exists() and time.monotonic() < deadline:

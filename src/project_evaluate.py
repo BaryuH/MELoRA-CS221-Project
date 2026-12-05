@@ -1,6 +1,7 @@
 #!/usr/bin/env python
 """Evaluate a selected adapter once on GLUE official validation, never for tuning."""
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -24,6 +25,28 @@ from src.project_data import compute_metrics, prepare_data
 from src.project_train import MODEL, ROOT, verify_eval_peft_model
 
 
+def _split_content_sha256(manifest_bytes: bytes) -> str:
+    """Hash a sample manifest without HF cache fingerprints, which depend on cache files rather than content."""
+    manifest = json.loads(manifest_bytes.decode("utf-8"))
+    manifest.pop("dataset_fingerprints", None)
+    canonical = json.dumps(manifest, ensure_ascii=False, sort_keys=True, indent=2) + "\n"
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def _verify_split_matches(run: Path, config: dict, metadata: dict) -> None:
+    fresh_path = metadata.get("manifest_path")
+    stored_path = run / "sample_manifest.json"
+    if fresh_path is None or not stored_path.is_file():
+        if metadata["manifest_sha256"] != config["data"]["manifest_sha256"]:
+            raise RuntimeError("Dataset or train/dev split differs from the selected run")
+        return
+    stored = stored_path.read_bytes()
+    if hashlib.sha256(stored).hexdigest() != config["data"]["manifest_sha256"]:
+        raise RuntimeError("Stored sample_manifest.json was modified after training")
+    if _split_content_sha256(Path(fresh_path).read_bytes()) != _split_content_sha256(stored):
+        raise RuntimeError("Dataset or train/dev split differs from the selected run")
+
+
 def _check_eval_runtime():
     if int(os.environ.get("WORLD_SIZE", "1")) != 1:
         raise RuntimeError("This evaluator supports one process only")
@@ -45,7 +68,7 @@ def main():
     config, selection = verify_selection(run)
     with evaluation_output(run, "final_eval") as output:
         set_seed(config["seed"])
-        tokenizer = AutoTokenizer.from_pretrained(MODEL, revision=config["model_revision"])
+        tokenizer = AutoTokenizer.from_pretrained(config.get("model", MODEL), revision=config["model_revision"])
         _, _, final, metadata = prepare_data(
             config["task"],
             tokenizer,
@@ -56,10 +79,9 @@ def main():
             max_train_samples=config.get("max_train_samples"),
             tokenize_splits=("final",),
         )
-        if metadata["manifest_sha256"] != config["data"]["manifest_sha256"]:
-            raise RuntimeError("Dataset or train/dev split differs from the selected run")
+        _verify_split_matches(run, config, metadata)
         base = AutoModelForSequenceClassification.from_pretrained(
-            MODEL,
+            config.get("model", MODEL),
             revision=config["model_revision"],
             num_labels=1 if config["task"] == "stsb" else 2,
             finetuning_task=config["task"],

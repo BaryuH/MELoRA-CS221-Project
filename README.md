@@ -9,6 +9,8 @@
 
 Trong từng cặp so sánh, giữ nhất quán dữ liệu, split, tokenizer, seed và ngân sách huấn luyện. Training chọn checkpoint bằng tập development; đánh giá final là bước riêng sau khi khóa cấu hình.
 
+**Cập nhật 02/12/2026 — ưu tiên chạy nhanh:** dùng `bash scripts/run_glue_suite.sh quick`. Bản này giữ nguồn train/split, chỉ chạy seed42 và giới hạn optimizer steps, không chạy đủ epoch paper. `main` hiện là5epochs/3seeds (24run), vẫn dài hơn quick và không phải lệnh ưu tiên cho hạn gấp.
+
 **Thứ tự:** hoàn thành và xem bảng kết quả bốn task GLUE trước, sau đó mới chạy hai dataset tiếng Việt. Đây là adapted reproduction: tách internal-dev10% theo nhóm văn bản, dùng3seeds, MELoRA n2 cố định và head LR bằng0,5 lần adapter LR. Không gọi là exact reproduction hay gán best-n của paper cho cấu hình n2.
 
 ## Method Overview
@@ -118,16 +120,38 @@ Training seed mặc định là `42`; split seed mặc định là `2026` và kh
 
 `scripts/run_glue.sh` là đường kiểm tra riêng của runner gốc; nó không tạo internal-dev và không áp dụng protocol main. Các script PhoBERT cũ trong ví dụ upstream không thuộc pipeline hiện tại.
 
-### 4a. Protocol main đã chốt và pilot trên GPU
+### 4a. Bản chạy nhanh cho hạn gấp
 
-| Task | Epochs mặc định (D023) | Paper Table 7 | LR adapter | Effective batch | Max length |
+```bash
+export CUDA_VISIBLE_DEVICES=0
+bash scripts/run_glue_suite.sh quick
+```
+
+| Task | Max optimizer steps / phương pháp | Số seeds |
+| --- | ---: | ---: |
+| SST-2 | 1.000 | 1 |
+| MRPC | 100 | 1 |
+| STS-B | 150 | 1 |
+| CoLA | 300 | 1 |
+
+Tổng8run,3.100optimizer steps cho cả LoRA/MELoRA. Bản main hiện tại5epochs/3seeds có khoảng19.700steps; bản đủ epoch paper trước đây khoảng242.000steps. `--max-steps` ghi đè horizon epochs; LR, nguồn data/split, rank/mini-rank, scaling và chọn checkpoint trên internal-dev giữ nguyên. Không chọn một subset cố định, nhưng cap có thể dừng trước khi model gặp hết mọi mẫu, nhất là variant T4. Local/4090 quick giữ effective batch128/128/128/64 và length256. Cùng task, hai phương pháp luôn cùng budget. Đây là ngân sách ban đầu để tiết kiệm chi phí, chưa có bằng chứng hội tụ hoặc đủ chất lượng trên mọi task. Số bước ít hơn không phải dự đoán speedup tương ứng.
+
+Kết quả ở `outputs/glue/quick/`; chỉ đánh giá official validation sau khi hoàn tất cả8run và khóa checkpoint. Ghi **step-limited adapted reproduction, seed42**, không gọi là đủ epoch paper hoặc mean±SD. Đọc `global_step` và `actual_epochs` trong `resolved_config.json` để báo thời lượng training thực. Với thời gian còn lại có thể mở rộng budget trước final evaluation, nhưng không chọn budget theo điểm final.
+
+`scripts/kaggle_glue_benchmark.py` cũng dùng các caps trên sau pilot4steps. Nó giữ variant T4 đang có: microbatch4, accumulation8, effective batch32, length128, FP16. Vì khác effective batch/length với local quick, không gộp hai variant vào cùng một bảng mà không công bố thiết lập. Các script Kaggle pin source1beecda có các kiểm tra leakage/provenance mới. Launcher pilot riêng vẫn chỉ chạy pilot, không tự chuyển sang quick benchmark. Không có job Kaggle nào được tự submit khi cập nhật source.
+
+Job đã submit/đang chạy vẫn dùng script và budget lúc submit. Pull code không rút ngắn job đó; không xóa state của launcher để gửi lại cùng ID. Muốn dùng quick phải chạy một job/output mới sau khi xử lý job cũ theo quy trình hiện có.
+
+### 4b. Bản main đủ epoch theo paper và pilot trên GPU
+
+| Task | Epochs mặc định (= paper Table 7) | Paper Table 7 | LR adapter | Effective batch | Max length |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| SST-2 | 5 | 60 | 5e-4 | 128 | 256 |
-| MRPC | 5 | 30 | 4e-4 | 128 | 256 |
-| STS-B | 5 | 40 | 4e-4 | 128 | 256 |
-| CoLA | 5 | 80 | 4e-4 | 64 | 256 |
+| SST-2 | 60 | 60 | 5e-4 | 128 | 256 |
+| MRPC | 30 | 30 | 4e-4 | 128 | 256 |
+| STS-B | 40 | 40 | 4e-4 | 128 | 256 |
+| CoLA | 80 | 80 | 4e-4 | 64 | 256 |
 
-Main giai đoạn đầu dùng ngân sách **5 epochs** (adapted reproduction; có thể truyền `--epochs` nếu chạy full budget paper), FP16, microbatch 8, accumulation 16 (hoặc 8 cho CoLA) và seeds 42/43/44. LoRA `R=8` và MELoRA `n=2, k=8`, cùng `alpha=16`, `query/value`, cùng adapter count (`294.912`); hỗ trợ tuỳ chỉnh `--rank`, `--num-blocks`, `--lora-alpha`, `--max-train-samples` và `--resume-from-checkpoint auto`. Chọn checkpoint theo internal-dev metric từng task. Runner giữ tối đa 2 checkpoint (`best` + `last`) và tự chia sẻ cache dữ liệu qua `MELORA_DATA_CACHE`. `--precision fp32` phục vụ CPU smoke hoặc một protocol FP32 công bố riêng.
+Main dùng ngân sách **epoch đầy đủ theo paper** 60/30/40/80 (SST-2/MRPC/STS-B/CoLA; vẫn có thể truyền `--epochs` để rút ngắn), FP16, microbatch 8, accumulation 16 (hoặc 8 cho CoLA) và seeds 42/43/44. LoRA `R=8` và MELoRA `n=2, k=8`, cùng `alpha=16`, `query/value`, cùng adapter count (`294.912`); hỗ trợ tuỳ chỉnh `--rank`, `--num-blocks`, `--lora-alpha`, `--max-train-samples` và `--resume-from-checkpoint auto`. Chọn checkpoint theo internal-dev metric từng task. Runner giữ tối đa 2 checkpoint (`best` + `last`) và tự chia sẻ cache dữ liệu qua `MELORA_DATA_CACHE`. `--precision fp32` phục vụ CPU smoke hoặc một protocol FP32 công bố riêng.
 
 Chạy8pilot100steps trên đúng GPU, xem `resolved_config.json` từng run để đọc `runtime.training_seconds`, peak allocated/reserved bytes và throughput trong training metrics:
 
@@ -138,13 +162,13 @@ export HF_HOME=/mnt/F/melora-work/huggingface
 bash scripts/run_glue_suite.sh pilot
 ```
 
-Chưa có timing RTX4090 nên không cam kết đủ24run trong1–2ngày. Sau khi xem pilot và chốt ngân sách mới chạy:
+Chưa có timing RTX4090 nên không cam kết đủ24run trong1–2ngày. Chỉ dùng lệnh sau nếu có ngân sách cho24run5epochs; với hạn gấp dùng `quick` ở trên:
 
 ```bash
 bash scripts/run_glue_suite.sh main
 ```
 
-Hai phase dùng đường dẫn khác nhau dưới `outputs/glue/{pilot,main}/`. Không ghi đè/resume run đã tồn tại; run bị ngắt cần thư mục output mới, hoặc chỉ chạy lại job chưa hoàn thành bằng `run_main.sh`. Có thể đặt `OUTPUT_ROOT` để đổi root. Script main không tự chấm official validation và không tự chạy tiếng Việt. Hoàn thành cả24run trước khi đánh giá cuối; không dùng pilot làm kết quả main. Không có budget gate tự động: phải xem và quyết định từ pilot trước lệnh main.
+Ba phase dùng đường dẫn khác nhau dưới `outputs/glue/{pilot,quick,main}/`. Launcher giữ cơ chế skip selection hợp lệ và `RESUME_INCOMPLETE=1` của repo mới. Không đổi cap/config trong cùng thư mục run; dùng OUTPUT_ROOT mới nếu thay protocol. Có thể đặt `OUTPUT_ROOT` để đổi root. Script không tự chấm official validation và không tự chạy tiếng Việt. Hoàn thành đủ8run quick hoặc24run main trước khi đánh giá cuối; không dùng pilot làm kết quả benchmark. Không có budget gate tự động: phải xem và quyết định từ pilot trước lệnh main.
 
 GLUE loại train trùng official validation theo Unicode NFC/khoảng trắng trước khi chia internal-dev10%; cặp câu đảo thứ tự được xem là cùng nhóm khi audit. Văn bản model và official validation giữ nguyên. Manifest ghi train/dev/final IDs, group hashes và dòng bị loại. Split theo nhóm nên tỷ lệ dev xấp xỉ10%, không nhất thiết đúng tuyệt đối hoặc phân tầng nhãn. Chưa tự loại duplicate nội bộ/conflicting labels; các bản ghi cùng input ở cùng một phía để tránh leakage. Counts thực dùng lấy từ manifest, không dùng số của phiên bản pipeline cũ.
 

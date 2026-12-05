@@ -10,7 +10,7 @@ from src import project_train
 
 
 @pytest.mark.parametrize('task,epochs,batch,lr',[
-    ('sst2',5,128,5e-4),('mrpc',5,128,4e-4),('stsb',5,128,4e-4),('cola',5,64,4e-4)])
+    ('sst2',60,128,5e-4),('mrpc',30,128,4e-4),('stsb',40,128,4e-4),('cola',80,64,4e-4)])
 def test_main_cli_resolves_the_per_task_training_budget(monkeypatch,task,epochs,batch,lr):
     monkeypatch.setattr(sys,'argv',['train','--task',task,'--method','lora','--output-dir','unused',
         '--model-revision','a'*40,'--dataset-revision','b'*40])
@@ -70,7 +70,7 @@ def test_vietnamese_models_match_the_three_backbones_in_scope():
     assert set(MODELS.values())=={'vinai/phobert-base','vinai/phobert-base-v2','FacebookAI/xlm-roberta-base'}
 
 
-@pytest.mark.parametrize('phase,jobs',[('pilot',8),('main',24)])
+@pytest.mark.parametrize('phase,jobs',[('pilot',8),('quick',8),('main',24)])
 def test_glue_launcher_forwards_the_complete_job_matrix(tmp_path,phase,jobs):
     bash=Path('C:/Program Files/Git/bin/bash.exe') if os.name=='nt' else Path(shutil.which('bash') or '/missing')
     if not bash.is_file(): pytest.skip('Bash unavailable')
@@ -90,11 +90,15 @@ def test_glue_launcher_forwards_the_complete_job_matrix(tmp_path,phase,jobs):
     def flag(args,name): return args[args.index(name)+1]
     assert {(flag(c,'--task'),flag(c,'--method'),int(flag(c,'--seed'))) for c in calls}=={
         (t,m,s) for t in ['sst2','mrpc','stsb','cola'] for m in ['lora','melora']
-        for s in ([42] if phase=='pilot' else [42,43,44])}
+        for s in ([42] if phase in ('pilot','quick') else [42,43,44])}
     for call in calls:
         assert flag(call,'--precision')=='fp16'
-        assert ('--max-steps' in call)==(phase=='pilot')
+        assert ('--max-steps' in call)==(phase in ('pilot','quick'))
         if phase=='pilot': assert flag(call,'--max-steps')=='100'
+        if phase=='quick':
+            expected={'sst2':1000,'mrpc':100,'stsb':150,'cola':300}
+            assert int(flag(call,'--max-steps'))==expected[flag(call,'--task')]
+            assert '/quick/' in flag(call,'--output-dir').replace('\\','/')
 
 
 @pytest.mark.parametrize('module',['src.project_train','extended_benmark.train'])
@@ -111,3 +115,15 @@ def test_two_visible_gpus_fail_before_downloads_or_creating_a_run(monkeypatch,tm
     monkeypatch.setattr(runner.AutoTokenizer,'from_pretrained',forbidden)
     with pytest.raises(RuntimeError,match='one visible GPU'): runner.main()
     assert not (tmp_path/'run').exists()
+
+
+@pytest.mark.parametrize('model',['FacebookAI/roberta-base','FacebookAI/xlm-roberta-base'])
+def test_main_cli_accepts_glue_backbones_and_rejects_others(monkeypatch,model):
+    base=['train','--task','sst2','--method','lora','--output-dir','unused','--model-revision','a'*40,'--dataset-revision','b'*40]
+    monkeypatch.setattr(sys,'argv',base+['--model',model])
+    assert project_train.parse_args().model==model
+    monkeypatch.setattr(sys,'argv',base)
+    assert project_train.parse_args().model=='FacebookAI/roberta-base'
+    monkeypatch.setattr(sys,'argv',base+['--model','vinai/phobert-base'])
+    with pytest.raises(SystemExit):
+        project_train.parse_args()
