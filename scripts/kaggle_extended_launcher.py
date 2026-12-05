@@ -16,10 +16,12 @@ if __package__ in (None, ''):
 from scripts.kaggle_pilot_launcher import Busy, ProcessLock, save_state
 
 ROOT = Path(__file__).resolve().parent.parent
-STATE_DIR = ROOT / '.tools' / 'kaggle-extended-benchmark'
+STATE_DIR = ROOT / '.tools' / 'kaggle-extended-rank-benchmark'
 RUNNER = ROOT / 'scripts' / 'kaggle_extended_benchmark.py'
 SOURCE_COMMIT = '3ea4934a13bfdb5d9645a8495d0a190224f55ed2'
 MODELS = ('phobert-base', 'phobert-base-v2', 'xlm-roberta-base')
+CONFIGS = (('lora', 8, 1), ('melora', 8, 2), ('melora', 8, 4),
+           ('melora', 8, 8), ('melora', 4, 2), ('melora', 2, 4), ('melora', 1, 8))
 OWNER = 'huyphamnguyen'
 
 
@@ -62,16 +64,18 @@ def require_pilot(state, report_path):
             or summary_status.get('source_commit') != SOURCE_COMMIT
             or summary_status.get('run_id') != pilot['run_id']
             or summary_status.get('status') != 'complete'
-            or summary_status.get('completed_runs') != 12):
+            or summary_status.get('completed_runs') != 42):
         raise ValueError('pilot status does not establish completion for this source and run')
-    expected = set(itertools.product(('vsfc', 'review'), MODELS, ('lora', 'melora'), (42,)))
+    expected = {(dataset, model, method, rank, blocks, 42)
+                for dataset, model, (method, rank, blocks) in itertools.product(('vsfc', 'review'), MODELS, CONFIGS)}
     if not isinstance(report, list) or len(report) != len(expected):
-        raise ValueError('pilot report must contain all 12 pilot runs')
+        raise ValueError('pilot report must contain all 42 pilot runs')
     actual = set()
     for entry in report:
         if not isinstance(entry, dict):
             raise ValueError('invalid pilot run')
-        identity = (entry.get('dataset'), entry.get('model'), entry.get('method'), entry.get('seed'))
+        identity = (entry.get('dataset'), entry.get('model'), entry.get('method'),
+                    entry.get('rank'), entry.get('blocks'), entry.get('seed'))
         runtime = entry.get('runtime')
         if identity not in expected or identity in actual or not isinstance(runtime, dict):
             raise ValueError('invalid or duplicated pilot run')
@@ -86,14 +90,15 @@ def require_pilot(state, report_path):
     return str(path)
 
 
-def submit(phase, model, report_path=None, directory=STATE_DIR, invoke=kaggle, runner=RUNNER):
+def submit(phase, model, report_path=None, directory=STATE_DIR, invoke=kaggle, runner=RUNNER,
+           allow_unverified_pilot=False):
     key = job_key(phase, model)
     directory.mkdir(parents=True, exist_ok=True)
     with ProcessLock(directory / 'benchmark.lock'):
         state = load_state(directory)
         if key in state['jobs']:
             return state['jobs'][key]
-        report = require_pilot(state, report_path) if phase == 'main' else None
+        report = require_pilot(state, report_path) if phase == 'main' and not allow_unverified_pilot else None
         run_id = uuid.uuid4().hex
         kernel = OWNER + '/melora-extended-' + run_id
         package = directory / 'runs' / run_id / 'submission'
@@ -108,6 +113,8 @@ def submit(phase, model, report_path=None, directory=STATE_DIR, invoke=kaggle, r
         (package / 'kernel-metadata.json').write_text(json.dumps(metadata, indent=2) + '\n', encoding='utf-8')
         job = {'phase': phase, 'model': model, 'source_commit': SOURCE_COMMIT, 'run_id': run_id,
                'kernel': kernel, 'status': 'SUBMITTING', 'package': str(package)}
+        if phase == 'main' and allow_unverified_pilot:
+            job['pilot_waived'] = True
         if report is not None:
             job['pilot_report'] = report
         state['jobs'][key] = job
@@ -243,6 +250,8 @@ def main(argv=None):
         command.add_argument('--model', choices=MODELS)
         if name == 'submit':
             command.add_argument('--pilot-report', help='Acknowledge manual evaluation of the collected pilot-summary.json and its quota feasibility')
+            command.add_argument('--allow-unverified-pilot', action='store_true',
+                                 help='Submit main before pilot completes; record that the pilot gate was waived')
     args = parser.parse_args(argv)
     if args.phase == 'main' and not args.model:
         parser.error('main requires --model')
@@ -255,7 +264,7 @@ def main(argv=None):
     model = args.model or 'all'
     try:
         if args.command == 'submit':
-            job = submit(args.phase, model, args.pilot_report)
+            job = submit(args.phase, model, args.pilot_report, allow_unverified_pilot=args.allow_unverified_pilot)
         elif args.command == 'status':
             job = status(args.phase, model)
         elif args.command == 'collect':

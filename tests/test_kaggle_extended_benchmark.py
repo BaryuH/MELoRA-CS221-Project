@@ -23,6 +23,8 @@ def artifacts(args):
                                   'total_seconds', 'peak_allocated_bytes', 'peak_reserved_bytes')}
     config = {'dataset': arg('--dataset'), 'model': arg('--model'), 'method': arg('--method'),
               'seed': int(arg('--seed')), 'global_step': 8, 'actual_epochs': 0.1,
+              'adapter': {'rank': int(arg('--rank')), 'blocks': int(arg('--num-blocks')),
+                          'effective_scaling': 16 / int(arg('--rank'))},
               'runtime': runtime, 'parameter_counts': {'trainable': 10},
               'data': {'counts': {'train': 64}}, 'effective_batch_size': 32}
     (path / 'resolved_config.json').write_text(json.dumps(config), encoding='utf-8')
@@ -39,16 +41,18 @@ def test_matrix_and_training_arguments(tmp_path, phase, model):
     result = job.run_training('python', tmp_path, settings(phase, model), execute,
                               lambda path, name: verified.append((path, name)))
     models = job.MODEL_REVISIONS if phase == 'pilot' else (model,)
-    seeds = (42,) if phase == 'pilot' else (42, 43, 44)
-    expected = set(itertools.product(job.DATASETS, models, job.METHODS, seeds))
-    assert {(r['dataset'], r['model'], r['method'], r['seed']) for r in result} == expected
-    assert len(calls) == len(verified) == len(result) == 12
+    seeds = (42,)
+    expected = {(dataset, model, method, rank, blocks, seed)
+                for dataset, model, (method, rank, blocks), seed in
+                itertools.product(job.DATASETS, models, job.CONFIGS, seeds)}
+    assert {(r['dataset'], r['model'], r['method'], r['rank'], r['blocks'], r['seed']) for r in result} == expected
+    assert len(calls) == len(verified) == len(result) == (42 if phase == 'pilot' else 14)
     for args, name in calls:
         def arg(key):
             return args[args.index(key) + 1]
         assert args[1:4] == ['-u', '-m', 'extended_benmark.train']
         assert arg('--model-revision') == job.MODEL_REVISIONS[arg('--model')]
-        for key, value in {'--epochs': '5', '--batch-size': '8', '--gradient-accumulation-steps': '4',
+        for key, value in {'--epochs': '30', '--batch-size': '8', '--gradient-accumulation-steps': '4',
                            '--max-length': '256', '--precision': 'fp16'}.items():
             assert arg(key) == value
         assert ('--max-steps' in args) == (phase == 'pilot')

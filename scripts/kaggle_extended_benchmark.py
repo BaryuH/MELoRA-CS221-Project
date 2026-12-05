@@ -15,6 +15,8 @@ MODEL_REVISIONS = {
 }
 DATASETS = ('vsfc', 'review')
 METHODS = ('lora', 'melora')
+CONFIGS = (('lora', 8, 1), ('melora', 8, 2), ('melora', 8, 4),
+           ('melora', 8, 8), ('melora', 4, 2), ('melora', 2, 4), ('melora', 1, 8))
 OUT = Path('/kaggle/working/extended-benchmark')
 
 
@@ -71,6 +73,8 @@ def summarize_run(run_dir):
     if not isinstance(counts, dict) or not counts:
         raise ValueError('Missing parameter counts')
     return {'dataset': config['dataset'], 'model': config['model'], 'method': config['method'],
+            'rank': config['adapter']['rank'], 'blocks': config['adapter']['blocks'],
+            'effective_scaling': config['adapter']['effective_scaling'],
             'seed': config['seed'], 'global_step': config['global_step'],
             'actual_epochs': config['actual_epochs'], 'runtime': runtime,
             'parameter_counts': counts, 'selection': selection,
@@ -83,24 +87,25 @@ def run_training(python, output, settings, execute, verify):
     validate_settings(settings)
     phase = settings['phase']
     models = tuple(MODEL_REVISIONS) if phase == 'pilot' else (settings['model'],)
-    seeds = (42,) if phase == 'pilot' else (42, 43, 44)
+    seeds = (42,)
     summaries = []
     for dataset in DATASETS:
         for model in models:
-            for method in METHODS:
+            for method, rank, blocks in CONFIGS:
                 for seed in seeds:
-                    name = f'{dataset}-{model}-{method}-s{seed}'
+                    name = f'{dataset}-{model}-{method}-r{rank}-n{blocks}-s{seed}'
                     run_dir = output / phase / name
                     if run_dir.exists():
                         raise FileExistsError(f'Refusing to overwrite {run_dir}')
                     args = [python, '-u', '-m', 'extended_benmark.train', '--dataset', dataset,
                             '--model', model, '--method', method, '--seed', str(seed),
                             '--model-revision', MODEL_REVISIONS[model], '--output-dir', str(run_dir),
-                            '--epochs', '5', '--batch-size', '8', '--gradient-accumulation-steps', '4',
+                            '--rank', str(rank), '--num-blocks', str(blocks),
+                            '--epochs', '30', '--batch-size', '8', '--gradient-accumulation-steps', '4',
                             '--max-length', '256', '--precision', 'fp16']
                     if phase == 'pilot':
                         args += ['--max-steps', '8']
-                    print(f'{phase} run {len(summaries) + 1}/12: {name}', flush=True)
+                    print(f'{phase} run {len(summaries) + 1}/{len(DATASETS) * len(models) * len(CONFIGS) * len(seeds)}: {name}', flush=True)
                     execute(args, name)
                     verify(run_dir, name)
                     summary = summarize_run(run_dir)
